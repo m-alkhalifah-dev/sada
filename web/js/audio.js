@@ -1,0 +1,173 @@
+// Audio: shared context, gapless player (clips + PCM stream), mic with Silero VAD, WAV helpers.
+
+export const ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive" });
+export async function unlockAudio() { if (ctx.state !== "running") { try { await ctx.resume(); } catch {} } }
+
+export function b64ToBytes(b64) {
+  const s = atob(b64); const u = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+  return u;
+}
+export function bytesToB64(u8) {
+  let s = ""; const CH = 0x8000;
+  for (let i = 0; i < u8.length; i += CH) s += String.fromCharCode.apply(null, u8.subarray(i, i + CH));
+  return btoa(s);
+}
+export function floatToPCM16(f32) {
+  const o = new Int16Array(f32.length);
+  for (let i = 0; i < f32.length; i++) { const v = Math.max(-1, Math.min(1, f32[i])); o[i] = v < 0 ? v * 32768 : v * 32767; }
+  return o;
+}
+export function encodeWav(f32, rate) {
+  const pcm = floatToPCM16(f32); const buf = new ArrayBuffer(44 + pcm.length * 2); const v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + pcm.length * 2, true); w(8, "WAVE"); w(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data");
+  v.setUint32(40, pcm.length * 2, true); new Int16Array(buf, 44).set(pcm);
+  return new Blob([buf], { type: "audio/wav" });
+}
+// any browser-decodable audio blob -> mono Float32 at `rate`
+export async function blobToMono(blob, rate = 24000) {
+  const ab = await blob.arrayBuffer();
+  const dec = await ctx.decodeAudioData(ab.slice(0));
+  const len = Math.ceil(dec.duration * rate);
+  const off = new OfflineAudioContext(1, len, rate);
+  const src = off.createBufferSource(); src.buffer = dec; src.connect(off.destination); src.start();
+  const r = await off.startRendering();
+  return r.getChannelData(0);
+}
+
+// ---------------------------------------------------------------- Player
+export class Player {
+  constructor() {
+    this.out = null;               // AudioNode to feed (avatar input)
+    this.sources = new Set();
+    this.nextTime = 0;
+    this.turn = -1;
+    this.chain = Promise.resolve();
+    this.onstart = null; this.onend = null;
+    this._playing = false; this._endTimer = null; this.timers = []; this.onclip = null; this.resolveOut = null;
+  }
+  setOutput(node) { this.out = node; }
+  get playing() { return this._playing; }
+  _dest() { return this.out || ctx.destination; }
+  _schedule(buf, out, who) {
+    const src = ctx.createBufferSource(); src.buffer = buf; src.connect(out || this._dest());
+    const t = Math.max(ctx.currentTime + 0.04, this.nextTime);
+    src.start(t); this.nextTime = t + buf.duration;
+    this.sources.add(src);
+    src.onended = () => { this.sources.delete(src); this._checkEnd(); };
+    if (who !== undefined && this.onclip) {
+      const ms = Math.max(0, (t - ctx.currentTime) * 1000);
+      const tm = setTimeout(() => this.onclip(who), ms); this.timers.push(tm);
+    }
+    if (!this._playing) { this._playing = true; this.onstart && this.onstart(); }
+  }
+  _checkEnd() {
+    clearTimeout(this._endTimer);
+    this._endTimer = setTimeout(() => {
+      if (this.sources.size === 0 && this._playing) { this._playing = false; this.onend && this.onend(); }
+    }, 180);
+  }
+  accept(turn) { if (turn > this.turn) { this.stop(); this.turn = turn; } return turn === this.turn; }
+  enqueueClip(turn, bytes, who) {
+    if (!this.accept(turn)) return;
+    const out = this.resolveOut ? this.resolveOut(who) : null;
+    const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    this.chain = this.chain.then(async () => {
+      if (turn !== this.turn) return;
+      try { const buf = await ctx.decodeAudioData(ab); if (turn === this.turn) this._schedule(buf, out, who); }
+      catch (e) { console.warn("decode failed", e); }
+    });
+  }
+  enqueuePCM(turn, bytes, rate, who) {
+    if (!this.accept(turn)) return;
+    const out = this.resolveOut ? this.resolveOut(who) : null;
+    const i16 = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
+    if (!i16.length) return;
+    const buf = ctx.createBuffer(1, i16.length, rate); const ch = buf.getChannelData(0);
+    for (let i = 0; i < i16.length; i++) ch[i] = i16[i] / 32768;
+    const first = !this._pcmWho || this._pcmWho !== who + ":" + turn; this._pcmWho = who + ":" + turn;
+    this.chain = this.chain.then(() => { if (turn === this.turn) this._schedule(buf, out, first ? who : undefined); });
+  }
+  stop() {
+    for (const s of this.sources) { try { s.onended = null; s.stop(); } catch {} }
+    this.sources.clear(); this.nextTime = 0; this.chain = Promise.resolve();
+    this.timers.forEach(clearTimeout); this.timers = []; this._pcmWho = null;
+    if (this._playing) { this._playing = false; this.onend && this.onend(); }
+  }
+  async playBlob(blob) {      // previews (voice library)
+    await unlockAudio();
+    const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+    this.stop(); this.turn += 1; this._schedule(buf, this.previewOut || null);
+  }
+}
+
+// ---------------------------------------------------------------- Mic + VAD
+export class Mic {
+  constructor(opts) {
+    this.o = opts;        // {onStart, onEnd(Float32Array16k), onMisfire, onLevel}
+    this.vad = null; this.enabled = false; this.ptt = false; this.pttFrames = null;
+    this.threshold = 0.5; this.silenceMs = 650;
+  }
+  async init() {
+    if (this.vad) return;
+    const self = this;
+    this.vad = await window.vad.MicVAD.new({
+      model: "v5",
+      baseAssetPath: "/vendor/vad/",
+      onnxWASMBasePath: "/vendor/ort/",
+      audioContext: ctx,
+      startOnLoad: false,
+      positiveSpeechThreshold: this.threshold,
+      negativeSpeechThreshold: Math.max(0.1, this.threshold - 0.15),
+      redemptionMs: this.silenceMs,
+      preSpeechPadMs: 320,
+      minSpeechMs: 260,
+      getStream: () => navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }),
+      onSpeechStart: () => { if (!self.ptt) self.o.onStart && self.o.onStart(); },
+      onSpeechRealStart: () => {},
+      onVADMisfire: () => { self.o.onMisfire && self.o.onMisfire(); },
+      onSpeechEnd: (audio) => { if (!self.ptt && self.enabled) self.o.onEnd && self.o.onEnd(audio); },
+      onFrameProcessed: (p, frame) => {
+        if (self.pttFrames) self.pttFrames.push(new Float32Array(frame));
+        if (self.o.onLevel && frame) {
+          let s = 0; for (let i = 0; i < frame.length; i += 4) s += frame[i] * frame[i];
+          self.o.onLevel(Math.sqrt(s / (frame.length / 4)), p.isSpeech);
+        }
+      },
+    });
+  }
+  async start() { await this.init(); await this.vad.start(); this.enabled = true; }
+  async pause() { if (this.vad) await this.vad.pause(); this.enabled = false; }
+  setSensitivity(th, silenceMs) {
+    this.threshold = th; this.silenceMs = silenceMs;
+    if (this.vad) this.vad.setOptions({ positiveSpeechThreshold: th, negativeSpeechThreshold: Math.max(0.1, th - 0.15), redemptionMs: silenceMs });
+  }
+  // push-to-talk
+  pttDown() { this.ptt = true; this.pttFrames = []; this.o.onStart && this.o.onStart(); }
+  pttUp() {
+    const fr = this.pttFrames || []; this.pttFrames = null; this.ptt = false;
+    const n = fr.reduce((a, f) => a + f.length, 0); const out = new Float32Array(n); let o = 0;
+    for (const f of fr) { out.set(f, o); o += f.length; }
+    if (n > 16000 * 0.3) this.o.onEnd && this.o.onEnd(out); else this.o.onMisfire && this.o.onMisfire();
+  }
+}
+
+// ---------------------------------------------------------------- simple recorder (voice cloning)
+export class Recorder {
+  async start() {
+    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
+    this.chunks = []; this.rec = new MediaRecorder(this.stream);
+    this.rec.ondataavailable = (e) => e.data.size && this.chunks.push(e.data);
+    this.rec.start(250); this.t0 = performance.now();
+  }
+  async stop() {
+    await new Promise((r) => { this.rec.onstop = r; this.rec.stop(); });
+    this.stream.getTracks().forEach((t) => t.stop());
+    return new Blob(this.chunks, { type: this.rec.mimeType || "audio/webm" });
+  }
+  get seconds() { return (performance.now() - (this.t0 || performance.now())) / 1000; }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "ليلة الرعب",
+  "name_en": "Horror Night",
+  "members": [
+    "dracula",
+    "rawi",
+    "koi"
+  ],
+  "banter": 1,
+  "scenario": "Midnight in an abandoned castle by the sea. Count Drac hosts, the ghost narrator tells legends, the sea oracle reads omens. The USER is the guest who decides where the story goes."
+}

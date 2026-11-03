@@ -1,0 +1,10 @@
+{
+  "name": "غرفة العمليات",
+  "name_en": "Cyber War Room",
+  "members": [
+    "sentinel",
+    "nova"
+  ],
+  "banter": 1,
+  "scenario": "A SOC war room at 3 AM. An alert storm just started. Sentinel leads the incident, Nova handles comms and notes. The USER is the on-call analyst they are mentoring."
+}

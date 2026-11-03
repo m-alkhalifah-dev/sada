@@ -1,0 +1,302 @@
+[
+ {
+  "file": "seed-san.vrm",
+  "url": "https://raw.githubusercontent.com/madjin/vrm-samples/master/Seed-san/vrm/Seed-san.vrm",
+  "sha16": "d24a5473a53f5ab7",
+  "title": "Seed-san",
+  "kind": "anime",
+  "license": "VRM Public License 1.0 (credit: VRM Consortium)",
+  "author": "VRM Consortium",
+  "desc": "Official VRM sample girl, full expressions"
+ },
+ {
+  "file": "vrm1-sample.vrm",
+  "url": "https://raw.githubusercontent.com/pixiv/three-vrm/dev/packages/three-vrm/examples/models/VRM1_Constraint_Twist_Sample.vrm",
+  "sha16": "12c2b97e95e70078",
+  "title": "Twist Sample",
+  "kind": "anime",
+  "license": "VRM 1.0 sample (redistribution OK)",
+  "author": "pixiv",
+  "desc": "Anime girl from the three-vrm demo"
+ },
+ {
+  "file": "vita.vrm",
+  "url": "https://raw.githubusercontent.com/madjin/vrm-samples/master/vroid/beta/Vita.vrm",
+  "sha16": "f2bf78f28a24e2f7",
+  "title": "Vita",
+  "kind": "anime",
+  "license": "CC0",
+  "author": "VRoid (pixiv)",
+  "desc": "VRoid anime girl, full expressions"
+ },
+ {
+  "file": "maxhax.vrm",
+  "url": "https://gateway.pinata.cloud/ipfs/QmZ5FRKE3jEAwiV2ryatqmrzcwAEa5sZrU4qqkzP9dqu7x/MaxHax.vrm",
+  "sha16": "0d56807ca0cd5b0f",
+  "title": "MaxHax",
+  "kind": "hacker",
+  "license": "CC0",
+  "author": "ToxSam / Open Source Avatars",
+  "desc": "Hooded neon hacker"
+ },
+ {
+  "file": "cosmicbot.vrm",
+  "url": "https://arweave.net/F5RSSZzaf0eOfZYNSbnBT91MT9n6ojTMq5uWSIMkcTU",
+  "sha16": "1ad61e3cda6b58b2",
+  "title": "CosmicBot",
+  "kind": "robot",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "Sleek navy robot with ear fins"
+ },
+ {
+  "file": "botbunny.vrm",
+  "url": "https://arweave.net/4aox7v4AJVWR5oVxIMcqHbreKDDDHFnePhhPpVwkqnc",
+  "sha16": "511fc242cbf5b202",
+  "title": "BotBunny",
+  "kind": "robot",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "Rabbit-eared robot with backpack"
+ },
+ {
+  "file": "sportmecha.vrm",
+  "url": "https://arweave.net/xpx3cF_x4G4FUW-oIx7c2LiSUPigXK74fLHXgJ2w6lA",
+  "sha16": "c53c38a6ccb30528",
+  "title": "SportMecha",
+  "kind": "mecha",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "Gold muscular mecha"
+ },
+ {
+  "file": "goodknight.vrm",
+  "url": "https://arweave.net/GssJhnk0HJsS6u3ZNN6fTk4TEL7g4AbVGoCztUgjAu0",
+  "sha16": "a64f91db1754e02b",
+  "title": "GoodKnight",
+  "kind": "knight",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "Tall knight with bucket helm"
+ },
+ {
+  "file": "meganthefox.vrm",
+  "url": "https://arweave.net/up4WzT0YJfXv9woGseCIQnBSq3eH8KWASJJbNtuvEWY",
+  "sha16": "7167d50eb9fae3d3",
+  "title": "Megan the Fox",
+  "kind": "animal",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "Fox in armor"
+ },
+ {
+  "file": "jenny-fishhead.vrm",
+  "url": "https://arweave.net/kgTirc4OvUWbJhIKC2CB3_pYsYuB62KTj90IdE8s3sk",
+  "sha16": "9f287e57a973b245",
+  "title": "Jenny",
+  "kind": "weird",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "A woman with a fish head"
+ },
+ {
+  "file": "bluepixie.vrm",
+  "url": "https://arweave.net/9_oVPJdbbWifb1GfWa_TpGuGJ0dXQ2ryY6fqM_qt2vk",
+  "sha16": "6560fcb630f19cec",
+  "title": "BluePixie",
+  "kind": "fairy",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "Translucent blue insect fairy"
+ },
+ {
+  "file": "ladykoi.vrm",
+  "url": "https://arweave.net/t3aTp6AhxfdLcq5I3HZx29wK8MFQGmDC9wPwXrHQoW0",
+  "sha16": "a20e3db072640b96",
+  "title": "Lady Koi",
+  "kind": "fish",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "Orange koi-fish girl"
+ },
+ {
+  "file": "yetidude.vrm",
+  "url": "https://arweave.net/l53NM8fpF0gpcRaeBnouPw0I8mQnHU3Dr8ArX4SmKck",
+  "sha16": "a040e30edbee0df9",
+  "title": "YetiDude",
+  "kind": "creature",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "Horned furry yeti"
+ },
+ {
+  "file": "baosamurai.vrm",
+  "url": "https://arweave.net/wmTy-SEXxmlp847i1U1m2GziSGp-4T8qrZ77A32LlY8",
+  "sha16": "9c46e1266f044395",
+  "title": "BaoSamurai",
+  "kind": "mascot",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "Bao-bun samurai"
+ },
+ {
+  "file": "kiba.vrm",
+  "url": "https://arweave.net/Nf6SIdJuYGYzUMJKNgKq44Zr-lCZS4No_FYtR6BFBYM",
+  "sha16": "0d1169442836b3a3",
+  "title": "Kiba",
+  "kind": "animal",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "White dog-person"
+ },
+ {
+  "file": "alienskeleton.vrm",
+  "url": "https://arweave.net/qNQg3kmgnCNS5WHFxC3Kot2D5TPPWO8G7DQaLmUF1_0",
+  "sha16": "be4e15c941e46b44",
+  "title": "Alien Skeleton",
+  "kind": "alien",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "Neon-yellow skeleton alien"
+ },
+ {
+  "file": "coolalien.vrm",
+  "url": "https://arweave.net/FB3g343NrNmQrr4V0191V93pbzOVwTiQWF3PEcL4MNg",
+  "sha16": "4ef6749ac4dcf3fa",
+  "title": "CoolAlien",
+  "kind": "alien",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "Low-poly alien"
+ },
+ {
+  "file": "sharkperson.vrm",
+  "url": "https://arweave.net/mW-D--cWzk7G8efvS8CXMIu_-501NHTHwY8Hi3bjRJ8",
+  "sha16": "0b6931d30e5cb661",
+  "title": "Shark Person",
+  "kind": "weird",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "Hammerhead-shark-headed human"
+ },
+ {
+  "file": "chillpenguin.vrm",
+  "url": "https://arweave.net/4c5EhflLKYfBtzpcLlvZY0afAwXLVdxXmpgwGaarAIQ",
+  "sha16": "52b235d5a36c1779",
+  "title": "Chill Penguin",
+  "kind": "animal",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "Penguin"
+ },
+ {
+  "file": "ghost.vrm",
+  "url": "https://arweave.net/fSy4hx9L9SqiQIKzjhRLhXzDZpQEJA5izCcDej_WJi8",
+  "sha16": "b9379bf001f35cbd",
+  "title": "Ghost",
+  "kind": "horror",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "Low-poly ghost"
+ },
+ {
+  "file": "skull.vrm",
+  "url": "https://arweave.net/oiwKG3vW0dVdUNWaidyQS8ZOxN3V_Qrz8__FW-SBwLc",
+  "sha16": "9aafbe79901873e8",
+  "title": "Skull",
+  "kind": "horror",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "Skull head"
+ },
+ {
+  "file": "dracula.vrm",
+  "url": "https://arweave.net/KJjpv51m0PwGZIt8ibASjhEGM12FkSLu5tjSS6NyYRg",
+  "sha16": "4e6442065696c105",
+  "title": "Dracula",
+  "kind": "horror",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "Low-poly vampire"
+ },
+ {
+  "file": "witch.vrm",
+  "url": "https://arweave.net/0YLwWzDkvVWn9ttv2RAdc8bvWcCBjvYPpu7fpjpHYU0",
+  "sha16": "33fa9a9c4c10d0ba",
+  "title": "Witch",
+  "kind": "fantasy",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "Low-poly witch"
+ },
+ {
+  "file": "astronaut.vrm",
+  "url": "https://arweave.net/T0c0z_XEPQHy3vyXz31XB22s_6JTqHdnau8exq_I8tI",
+  "sha16": "1cb8218610deafc0",
+  "title": "Astronaut",
+  "kind": "space",
+  "license": "CC0",
+  "author": "Polygonal Mind (100Avatars)",
+  "desc": "Low-poly astronaut"
+ },
+ {
+  "file": "robot-expressive.glb",
+  "url": "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/RobotExpressive/RobotExpressive.glb",
+  "sha16": "047f5e5fb3bb6d37",
+  "title": "Robot Expressive",
+  "kind": "robot",
+  "license": "CC0",
+  "author": "Quaternius (three.js example)",
+  "desc": "Cartoon robot with 14 built-in animations"
+ },
+ {
+  "file": "brunette.glb",
+  "url": "https://raw.githubusercontent.com/met4citizen/TalkingHead/main/avatars/brunette.glb",
+  "sha16": "8864c504b5c11daa",
+  "title": "Brunette",
+  "kind": "realistic",
+  "license": "CC BY-NC 4.0 (personal use)",
+  "author": "Ready Player Me / TalkingHead",
+  "desc": "Realistic woman with glasses"
+ },
+ {
+  "file": "avaturn.glb",
+  "url": "https://raw.githubusercontent.com/met4citizen/TalkingHead/main/avatars/avaturn.glb",
+  "sha16": "f56e7a34e249597c",
+  "title": "Avaturn",
+  "kind": "realistic",
+  "license": "Non-commercial",
+  "author": "Avaturn / TalkingHead",
+  "desc": "Realistic woman"
+ },
+ {
+  "file": "avatarsdk.glb",
+  "url": "https://raw.githubusercontent.com/met4citizen/TalkingHead/main/avatars/avatarsdk.glb",
+  "sha16": "193c07c351f1f94b",
+  "title": "AvatarSDK",
+  "kind": "realistic",
+  "license": "Non-commercial",
+  "author": "AvatarSDK / TalkingHead",
+  "desc": "Realistic man"
+ },
+ {
+  "file": "mpfb.glb",
+  "url": "https://raw.githubusercontent.com/met4citizen/TalkingHead/main/avatars/mpfb.glb",
+  "sha16": "63c645a2a863b997",
+  "title": "MakeHuman",
+  "kind": "realistic",
+  "license": "CC0",
+  "author": "MPFB / TalkingHead",
+  "desc": "Realistic human, full ARKit face"
+ },
+ {
+  "file": "vroid.glb",
+  "url": "https://raw.githubusercontent.com/met4citizen/TalkingHead/main/avatars/vroid.glb",
+  "sha16": "8c4226b6d455977c",
+  "title": "VRoid GLB",
+  "kind": "anime",
+  "license": "Non-commercial",
+  "author": "VRoid / TalkingHead",
+  "desc": "Anime girl (ARKit GLB)"
+ }
+]

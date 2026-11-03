@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SADA · صدى</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='32' r='28' fill='%2300e5ff'/><circle cx='22' cy='28' r='5' fill='%23051018'/><circle cx='42' cy='28' r='5' fill='%23051018'/><rect x='20' y='40' width='24' height='5' rx='2.5' fill='%23051018'/></svg>">
+<link rel="stylesheet" href="/css/app.css">
+<script type="importmap">
+{ "imports": {
+    "three": "/vendor/three/three.module.js",
+    "three/addons/": "/vendor/three/addons/"
+} }
+</script>
+<script src="/vendor/ort/ort.wasm.min.js"></script>
+<script src="/vendor/vad/bundle.min.js"></script>
+</head>
+<body>
+<canvas id="bg"></canvas>
+
+<!-- ============ MENU LAYER ============ -->
+<section id="menu" class="screen active">
+  <div class="menu-wrap">
+    <div class="logo">
+      <div class="logo-ar" data-t="title">صدى</div>
+      <div class="logo-en">S A D A</div>
+      <div class="logo-sub" data-t="subtitle"></div>
+    </div>
+    <nav class="menu-list" id="mainMenu">
+      <button class="mi" data-go="play"><span class="ico">▶</span><span data-t="start"></span><small id="lastChar"></small></button>
+      <button class="mi" data-go="characters"><span class="ico">🎭</span><span data-t="characters"></span></button>
+      <button class="mi" data-go="voices"><span class="ico">🎙</span><span data-t="voices"></span></button>
+      <button class="mi" data-go="models"><span class="ico">🧠</span><span data-t="models"></span></button>
+      <button class="mi" data-go="settings"><span class="ico">⚙</span><span data-t="settings"></span></button>
+      <button class="mi" data-go="exit"><span class="ico">⏻</span><span data-t="exit"></span></button>
+    </nav>
+  </div>
+  <footer class="statusbar"><span class="dot" id="brainDot"></span><span id="brainText">…</span><span class="sep">|</span><span id="gpuText"></span><span class="grow"></span><a id="phoneLink" class="phone hidden" target="_blank"></a><button class="langbtn" id="langBtn">EN / ع</button></footer>
+</section>
+
+<!-- ============ SUB SCREENS ============ -->
+<section id="characters" class="screen">
+  <header class="sh"><button class="back" data-go="menu">‹ <span data-t="back"></span></button><h2 data-t="characters"></h2>
+    <div class="tabs" id="charTabs"><button class="tab sel" data-tab="chars" data-t="chars"></button><button class="tab" data-tab="scenes" data-t="scenes"></button></div>
+    <span class="grow"></span><button class="btn accent" id="newChar">＋</button></header>
+  <div class="cards" id="charCards"></div>
+</section>
+
+<section id="editor" class="screen">
+  <header class="sh"><button class="back" data-go="characters">‹ <span data-t="back"></span></button><h2 id="edTitle"></h2><span class="grow"></span>
+    <button class="btn" id="edTest">🔊 <span data-t="test"></span></button>
+    <button class="btn" id="edDup" data-t="duplicate"></button>
+    <button class="btn" id="edReset" data-t="reset"></button>
+    <button class="btn danger" id="edDel" data-t="delete"></button>
+    <button class="btn accent" id="edSave" data-t="save"></button>
+    <button class="btn accent2" id="edPlay">▶ <span data-t="talk"></span></button>
+  </header>
+  <div class="editor-grid" id="edForm"></div>
+</section>
+
+<section id="voices" class="screen">
+  <header class="sh"><button class="back" data-go="menu">‹ <span data-t="back"></span></button><h2 data-t="voices"></h2></header>
+  <div class="voices-layout">
+    <aside class="vtabs" id="vTabs"></aside>
+    <div class="vmain" id="vMain"></div>
+  </div>
+</section>
+
+<section id="models" class="screen">
+  <header class="sh"><button class="back" data-go="menu">‹ <span data-t="back"></span></button><h2 data-t="models"></h2></header>
+  <div class="panel-grid" id="modelsBody"></div>
+</section>
+
+<section id="settings" class="screen">
+  <header class="sh"><button class="back" data-go="menu">‹ <span data-t="back"></span></button><h2 data-t="settings"></h2><span class="grow"></span><button class="btn accent" id="setSave" data-t="save"></button></header>
+  <div class="panel-grid" id="settingsBody"></div>
+</section>
+
+<!-- ============ PLAY / STAGE ============ -->
+<section id="play" class="screen">
+  <div id="stage"><div id="stage3d"></div><div id="avLoading" class="avloading"></div></div>
+  <div class="hud-top">
+    <button class="hbtn" id="pauseBtn" title="Esc">☰</button>
+    <div class="who"><div id="whoName"></div><div id="whoTag"></div></div>
+    <span class="grow"></span>
+    <div class="state spk" id="whoSpeaking"></div>
+    <div class="state" id="memChip" title="memory"></div>
+    <div class="state" id="stateChip"></div>
+    <button class="hbtn" id="contBtn" title="continue (C)">⏭</button>
+    <button class="hbtn" id="devBtn" title="developer mode (F2)">⚙︎</button>
+    <button class="hbtn" id="logBtn" title="log">💬</button>
+    <button class="hbtn" id="newChatBtn" data-tt="newchat">⟲</button>
+  </div>
+  <div id="subs" class="subs"></div>
+  <div id="userSubs" class="usubs"></div>
+  <aside id="log" class="log"></aside>
+  <aside id="dev" class="dev hidden"><div class="devhead">DEV MODE <small>F2</small></div><div id="devBody"></div></aside>
+  <div id="camBox" class="cambox hidden"><video id="camVid" autoplay muted playsinline></video>
+    <div class="camctl"><button class="btn sm" id="camSnap" data-t="snap"></button><button class="btn sm" id="camClip" data-t="clip"></button><button class="btn sm" id="camClose">✕</button></div></div>
+  <div class="dock">
+    <div id="choices" class="choices"></div>
+    <div id="atts" class="atts"></div>
+    <div class="dockrow">
+      <button class="dbtn" id="attachBtn" title="attach">📎</button>
+      <button class="dbtn" id="camBtn" title="camera">📷</button>
+      <button class="dbtn" id="screenBtn" title="screen">🖥</button>
+      <input id="textIn" autocomplete="off">
+      <button class="dbtn" id="sendBtn">➤</button>
+      <button class="mic" id="micBtn"><span class="micring"></span>🎤</button>
+      <select id="micMode" class="micmode"></select>
+    </div>
+  </div>
+  <input type="file" id="fileIn" multiple accept="image/*,video/*,audio/*" hidden>
+  <div id="dropZone" class="dropzone hidden"><div data-t="drop"></div></div>
+
+  <div id="pause" class="pause hidden">
+    <div class="pause-box">
+      <h2 id="pauseName"></h2>
+      <button class="mi" data-p="resume"><span class="ico">▶</span><span data-t="resume"></span></button>
+      <button class="mi" data-p="change"><span class="ico">🎭</span><span data-t="changechar"></span></button>
+      <button class="mi" data-p="edit"><span class="ico">✎</span><span data-t="editchar"></span></button>
+      <button class="mi" data-p="voices"><span class="ico">🎙</span><span data-t="voices"></span></button>
+      <button class="mi" data-p="menu"><span class="ico">⌂</span><span data-t="mainmenu"></span></button>
+    </div>
+  </div>
+</section>
+
+<div id="toast" class="toast"></div>
+<div id="modal" class="modal hidden"><div class="modal-box"><pre id="modalBody"></pre><button class="btn" id="modalClose">✕</button></div></div>
+
+<script type="module" src="/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+.venv/
+bin/
+models/
+packs/
+logs/
+data/
+__pycache__/
+web/avatars/*.vrm
+web/avatars/*.glb
