@@ -88,7 +88,7 @@ function applyI18n() {
 }
 
 // ------------------------------------------------------------------ navigation
-const SCREENS = ["menu", "characters", "editor", "voices", "models", "settings", "play"];
+const SCREENS = ["menu", "characters", "editor", "voices", "models", "settings", "remote", "play"];
 async function go(name) {
   if (name === "exit") { if (confirm(t("exit") + "?")) { try { await api("/api/shutdown", { method: "POST" }); } catch {} document.body.innerHTML = "<h1 style='text-align:center;margin-top:40vh;font-family:Orbitron;color:#00e5ff'>SADA · صدى — bye</h1>"; } return; }
   if (name === "play") return startPlay(S.persona?.id || S.settings.last_persona);
@@ -99,6 +99,7 @@ async function go(name) {
   if (name === "voices") renderVoices();
   if (name === "models") renderModels();
   if (name === "settings") renderSettings();
+  if (name === "remote") renderRemote();
   if (name === "menu") { refreshMenu(); }
   setTimeout(() => { const f = $(`#${name} .mi, #${name} .card`); if (f && name === "menu") selectMi(f); }, 30);
 }
@@ -565,6 +566,42 @@ $("#setSave").onclick = async () => {
 };
 $("#langBtn").onclick = async () => { S.settings.ui_lang = L() === "ar" ? "en" : "ar"; await api("/api/settings", { method: "PUT", json: { ui_lang: S.settings.ui_lang } }); setLang(S.settings.ui_lang); applyI18n(); refreshMenu(); };
 
+// ------------------------------------------------------------------ phone & friends (Tailscale serve / funnel)
+import("/vendor/qr/qrcode.mjs").then((m) => (window.__qr = m.qrcode)).catch(() => {});
+function qrSvg(text) {
+  if (!window.__qr) return h("div", { class: "hint" }, text);
+  const q = window.__qr(0, "M"); q.addData(text); q.make();
+  const d = h("div", { class: "qr", html: q.createSvgTag({ cellSize: 5, margin: 2, scalable: true }) });
+  return d;
+}
+async function renderRemote(extra) {
+  const B = $("#remoteBody"); B.innerHTML = t("loading");
+  let st;
+  try { st = await api("/api/remote"); } catch (e) { B.textContent = e.message; return; }
+  B.innerHTML = "";
+  const modeBox = h("div", { class: "box" }, h("h3", {}, "🌐 " + t("remote")));
+  if (!st.installed) modeBox.append(h("div", { class: "hint", style: "color:var(--warn)" }, t("rm_notinstalled")));
+  for (const m of ["off", "tailnet", "public"]) {
+    modeBox.append(h("button", { class: "mi" + (st.mode === m ? " sel" : ""), disabled: !st.installed && m !== "off", onclick: async () => {
+      toast("…"); const r = await api("/api/remote", { json: { mode: m } }).catch((e) => ({ log: e.message }));
+      renderRemote(r);
+    } }, h("span", { class: "ico" }, m === "off" ? "⛔" : m === "tailnet" ? "🔒" : "🌍"), h("span", {}, t("rm_" + m))));
+  }
+  modeBox.append(h("label", { class: "f row" }, chk(st.guests, async (v) => { await api("/api/remote", { json: { guests: v } }); }), h("span", {}, t("rm_guests"))),
+    h("div", { class: "hint" }, t("rm_note_public")));
+  if (extra?.action_link) modeBox.append(h("div", { class: "hint", style: "color:var(--warn)" }, t("rm_action")), h("a", { class: "phone", href: extra.action_link, target: "_blank" }, extra.action_link));
+  if (extra?.log && !extra.ok) modeBox.append(h("pre", { class: "hint", style: "white-space:pre-wrap;direction:ltr;text-align:left" }, extra.log));
+  B.append(modeBox);
+  if (st.url && st.mode !== "off") {
+    const mine = st.url + "/?key=" + encodeURIComponent(st.admin_key);
+    B.append(h("div", { class: "box" }, h("h3", {}, "📱 " + t("rm_mine")), h("div", { class: "hint" }, t("rm_scan")), qrSvg(mine),
+      h("a", { class: "phone", href: st.url, target: "_blank" }, st.url)));
+    if (st.guests) B.append(h("div", { class: "box" }, h("h3", {}, "👥 " + t("rm_friends")), qrSvg(st.url),
+      h("div", { class: "pinbig" }, st.guest_pin), h("div", { class: "hint" }, t("rm_pin") + " · " + (st.mode === "public" ? t("rm_public") : t("rm_tailnet"))),
+      h("button", { class: "btn", onclick: async () => { await api("/api/remote", { json: { regenerate: true } }); renderRemote(); } }, "♻ " + t("rm_regen"))));
+  }
+}
+
 // ================================================================== PLAY
 const player = new Player();
 let stage = null;
@@ -668,6 +705,7 @@ document.addEventListener("keydown", (e) => {
 // ---------------- developer mode
 const dev = { turns: [], prompt: null, events: [], sys: null, vad: 0, timer: null };
 function toggleDev(force) {
+  if (S.role !== "admin") return;
   S.settings.ui.dev = force ?? !S.settings.ui.dev;
   api("/api/settings", { method: "PUT", json: { ui: S.settings.ui } }).catch(() => {});
   wsSend({ t: "dev", on: S.settings.ui.dev });
@@ -880,13 +918,15 @@ document.addEventListener("keydown", (e) => {
 // ------------------------------------------------------------------ boot
 (async function boot() {
   try {
+    S.role = (await api("/api/whoami")).role;
+    document.body.classList.toggle("guest", S.role !== "admin");
     S.settings = await api("/api/settings");
     setLang(S.settings.ui_lang); applyI18n();
     [S.engines, S.avatars, ANIMS.list] = await Promise.all([api("/api/engines"), api("/api/avatars"), api("/api/animations").catch(() => [])]);
     await loadPersonas(); refreshMenu(); pollStatus();
     if (/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) && !S.settings.ui.quality_set) S.settings.ui.quality = "medium";
-    api("/api/phone").then((r) => { if (r.url && location.hostname !== new URL(r.url).hostname) { const a = $("#phoneLink"); a.href = r.url; a.textContent = "📱 " + r.url.replace("https://", ""); a.classList.remove("hidden"); } }).catch(() => {});
-    if (S.settings.ui.dev) { $("#dev").classList.remove("hidden"); dev.timer = setInterval(pollSys, 2000); }
+    if (S.role === "admin") api("/api/remote").then((r) => { if (r.url && r.mode !== "off") { const a = $("#phoneLink"); a.href = "#"; a.onclick = (e) => { e.preventDefault(); go("remote"); }; a.textContent = (r.mode === "public" ? "🌍 " : "🔒 ") + r.url.replace("https://", ""); a.classList.remove("hidden"); } }).catch(() => {});
+    if (S.settings.ui.dev && S.role === "admin") { $("#dev").classList.remove("hidden"); dev.timer = setInterval(pollSys, 2000); }
     mic.setSensitivity(S.settings.audio.vad_threshold, S.settings.audio.silence_ms);
     S.micMode = S.settings.audio.hands_free ? "handsfree" : "ptt"; $("#micMode").value = S.micMode;
     selectMi($("#mainMenu .mi"));

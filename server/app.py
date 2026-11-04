@@ -13,17 +13,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect  # noqa: E402
-from fastapi.responses import FileResponse, JSONResponse, Response  # noqa: E402
+from fastapi import Request  # noqa: E402
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
 import brains  # noqa: E402
 import memory  # noqa: E402
+import remote  # noqa: E402
 import sysstats  # noqa: E402
 import packs  # noqa: E402
 import store  # noqa: E402
 import tts_engines  # noqa: E402
 from audio_utils import wav_to_pcm16  # noqa: E402
-from config import DATA, MODELS, UPLOADS, WEB, load_settings, provider, save_settings  # noqa: E402
+from config import APP_VERSION, DATA, MODELS, UPLOADS, WEB, load_settings, provider, save_settings  # noqa: E402
 from llama_manager import brain, brain_extra_args, cloner, find_server, ffmpeg_dir  # noqa: E402
 from session import Session  # noqa: E402
 
@@ -50,6 +52,9 @@ async def lifespan(app):
     store.seed_scenes()
     sysstats.start()
     bg(start_brain())
+    r = remote.cfg()
+    if r.get("mode") in ("tailnet", "public"):
+        bg(remote.apply(r["mode"], load_settings().get("app_port", 7860)))
     yield
     packs.stop_all()
     brain.stop()
@@ -57,6 +62,93 @@ async def lifespan(app):
 
 
 app = FastAPI(title="SADA", lifespan=lifespan)
+
+OPEN_PATHS = ("/login", "/api/login", "/api/version", "/vendor/fonts/", "/css/", "/favicon")
+
+
+@app.middleware("http")
+async def auth(request: Request, call_next):
+    path = request.url.path
+    key = request.query_params.get("key")
+    role = remote.role_of({k.lower(): v for k, v in request.headers.items()}, request.cookies,
+                          request.client.host if request.client else "", key)
+    request.state.role = role
+    if role is None:
+        if path.startswith(OPEN_PATHS):
+            return await call_next(request)
+        if path.startswith("/api/"):
+            return JSONResponse({"error": "login required"}, 401)
+        return RedirectResponse("/login")
+    if not remote.allowed(role, request.method, path):
+        return JSONResponse({"error": "admin only"}, 403)
+    resp = await call_next(request)
+    if key and role:   # one-tap login links (QR): remember the device
+        resp.set_cookie(remote.COOKIE, remote.cookie_for(role), max_age=90 * 86400, httponly=True, samesite="lax", secure=True)
+    return resp
+
+
+@app.get("/login")
+async def login_page():
+    return FileResponse(WEB / "login.html")
+
+
+_fails: dict = {}
+
+
+@app.post("/api/login")
+async def do_login(body: dict, request: Request):
+    import time as _t
+    ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "?")).split(",")[0].strip()
+    n, since = _fails.get(ip, (0, _t.time()))
+    if n >= 8 and _t.time() - since < 900:
+        return JSONResponse({"error": "too many attempts, try again in 15 minutes"}, 429)
+    role = remote.login(body.get("pin", ""))
+    if not role:
+        _fails[ip] = (n + 1 if _t.time() - since < 900 else 1, since if _t.time() - since < 900 else _t.time())
+        await asyncio.sleep(1.5)   # slow down guessing
+        return JSONResponse({"error": "wrong code"}, 401)
+    _fails.pop(ip, None)
+    r = JSONResponse({"role": role})
+    r.set_cookie(remote.COOKIE, remote.cookie_for(role), max_age=90 * 86400, httponly=True, samesite="lax", secure=True)
+    return r
+
+
+@app.get("/api/version")
+async def version():
+    return {"version": APP_VERSION}
+
+
+@app.get("/api/whoami")
+async def whoami(request: Request):
+    return {"role": request.state.role}
+
+
+@app.get("/api/remote")
+async def remote_status(request: Request):
+    st = await remote.status()
+    r = remote.cfg()
+    st.update(admin_key=r["admin_key"], guest_pin=r["guest_pin"], local=request.state.role == "admin")
+    return st
+
+
+@app.post("/api/remote")
+async def remote_set(body: dict):
+    if body.get("regenerate"):
+        remote.regenerate()
+    if "guests" in body:
+        s = load_settings()
+        s.setdefault("remote", {})["guests"] = bool(body["guests"])
+        save_settings(s)
+    res = {}
+    if body.get("mode"):
+        res = await remote.apply(body["mode"], load_settings().get("app_port", 7860))
+    return res | {"status": await remote_status_inner()}
+
+
+async def remote_status_inner():
+    st = await remote.status()
+    r = remote.cfg()
+    return st | {"admin_key": r["admin_key"], "guest_pin": r["guest_pin"]}
 
 
 # ------------------------------------------------------------------ status / settings
@@ -81,19 +173,25 @@ async def brain_restart():
 
 
 @app.get("/api/settings")
-async def get_settings():
-    return load_settings()
+async def get_settings(request: Request):
+    s = load_settings()
+    s.pop("remote", None)
+    if request.state.role != "admin":
+        s["keys"] = {}
+        s["providers"] = [{k: v for k, v in p.items() if k != "api_key"} for p in s["providers"]]
+    return s
 
 
 @app.put("/api/settings")
 async def put_settings(body: dict):
     s = load_settings()
     restart = body.get("llama") and body["llama"] != s["llama"]
+    body.pop("remote", None)
     s.update(body)
     save_settings(s)
     if restart:
         await brain_restart()
-    return s
+    return {k: v for k, v in s.items() if k != "remote"}
 
 
 @app.get("/api/providers/{pid}/models")
@@ -400,8 +498,13 @@ async def shutdown():
 # ------------------------------------------------------------------ realtime conversation socket
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
+    role = remote.role_of({k.lower(): v for k, v in ws.headers.items()}, ws.cookies, ws.client.host if ws.client else "")
+    if role is None:
+        await ws.close(code=4401)
+        return
     await ws.accept()
     sess = Session(ws)
+    sess.role = role
     try:
         while True:
             m = json.loads(await ws.receive_text())
@@ -415,7 +518,7 @@ async def ws_endpoint(ws: WebSocket):
                 s["last_scene"] = m.get("scene")
                 save_settings(s)
             elif t == "dev":
-                sess.dev = bool(m.get("on"))
+                sess.dev = bool(m.get("on")) and role == "admin"
             elif t == "continue":
                 await sess.continue_scene()
             elif t == "user_audio":

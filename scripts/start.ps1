@@ -6,7 +6,9 @@ $Url = "http://127.0.0.1:$Port"
 $Logs = Join-Path $App "logs"
 New-Item -ItemType Directory -Force -Path $Logs | Out-Null
 
-function Test-Up { try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "$Url/api/settings").StatusCode -eq 200 } catch { $false } }
+$Version = "2.1"
+function Test-Up { try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "$Url/api/version").Content -match "`"$Version`"" } catch { $false } }
+function Test-Any { try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "$Url/" | Out-Null; $true } catch { [bool]$_.Exception.Response } }
 
 function Open-App {
     $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
@@ -18,6 +20,12 @@ function Open-App {
 }
 
 if (Test-Up) { Open-App; exit 0 }
+if (Test-Any) {
+    # an older SADA is still running from before the update - stop it first
+    Write-Host "Restarting SADA (update)..." -ForegroundColor Cyan
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "stop.ps1") | Out-Null
+    Start-Sleep -Seconds 2
+}
 
 $done = Join-Path $App "data\.setup-done"
 $need = "2"
@@ -43,15 +51,8 @@ Start-Process -FilePath $py -ArgumentList "`"$App\server\app.py`"" -WorkingDirec
 
 for ($i = 0; $i -lt 60; $i++) { Start-Sleep -Milliseconds 700; if (Test-Up) { break } }
 
-# phone access over Tailscale (HTTPS so the phone microphone works): https://<this-pc>.<tailnet>.ts.net
-$ts = @("$env:ProgramFiles\Tailscale\tailscale.exe", "${env:ProgramFiles(x86)}\Tailscale\tailscale.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
-if ($ts) {
-    try {
-        & $ts serve --bg --https=443 "http://127.0.0.1:$Port" 2>&1 | Out-File (Join-Path $Logs "tailscale.log")
-        $dns = ((& $ts status --json | ConvertFrom-Json).Self.DNSName).TrimEnd(".")
-        if ($dns) { Write-Host "Phone: https://$dns" -ForegroundColor Green }
-    } catch { }
-}
+# phone / friends access (Tailscale serve or funnel) is applied by the app itself - menu > Phone & friends
+
 if (-not (Test-Up)) {
     Write-Host "Server did not start - see $Logs\server.err.log" -ForegroundColor Red
     Get-Content (Join-Path $Logs "server.err.log") -Tail 30 -ErrorAction SilentlyContinue

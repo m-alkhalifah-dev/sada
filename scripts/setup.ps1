@@ -18,8 +18,8 @@ function Get-File($url, $out) {
     # resumable download with retries (curl.exe ships with Windows 10/11)
     $dir = Split-Path -Parent $out
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    for ($i = 1; $i -le 6; $i++) {
-        & curl.exe -L --fail --retry 5 --retry-delay 3 -C - -o "$out.part" "$url"
+    for ($i = 1; $i -le 3; $i++) {
+        & curl.exe -L --fail --ssl-no-revoke --retry 3 --retry-delay 2 -C - -o "$out.part" "$url"
         if ($LASTEXITCODE -eq 0) { Move-Item -Force "$out.part" $out; return }
         if ($LASTEXITCODE -eq 33) { Remove-Item -Force "$out.part" -ErrorAction SilentlyContinue }   # range not supported
         Write-Host "  retry $i ($LASTEXITCODE)..." -ForegroundColor Yellow

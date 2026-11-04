@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SADA · صدى</title><link rel="stylesheet" href="/css/app.css">
+<style>
+ body{display:flex;align-items:center;justify-content:center;height:100%;background:radial-gradient(ellipse at 50% 30%,#101a3a 0,#05060f 70%)}
+ .lg{display:flex;flex-direction:column;gap:14px;align-items:center;width:min(360px,90vw)}
+ .lg input{width:100%;text-align:center;font-size:26px;letter-spacing:6px;background:rgba(0,0,0,.4);border:1px solid var(--line);color:#fff;border-radius:14px;padding:14px;outline:none}
+ .lg input:focus{border-color:var(--c1)} .lg .btn{width:100%;padding:14px;font-size:18px} .err{color:var(--bad);min-height:20px}
+</style></head><body>
+<div class="lg">
+ <div class="logo"><div class="logo-ar" style="font-size:96px">صدى</div><div class="logo-en">S A D A</div></div>
+ <div class="hint" style="text-align:center">اكتب رمز الدخول — Enter your access code</div>
+ <input id="pin" inputmode="numeric" autocomplete="one-time-code" autofocus>
+ <button class="btn accent" id="go">دخول · Enter</button>
+ <div class="err" id="err"></div>
+</div>
+<script>
+const go = async () => {
+  const r = await fetch('/api/login', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({pin: document.getElementById('pin').value})});
+  if (r.ok) location.href = '/'; else document.getElementById('err').textContent = 'الرمز غلط · wrong code';
+};
+document.getElementById('go').onclick = go;
+document.getElementById('pin').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+</script></body></html>

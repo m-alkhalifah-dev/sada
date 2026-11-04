@@ -1,4 +1,5 @@
 """Paths and persistent settings for SADA."""
+APP_VERSION = "2.1"
 import json
 import os
 import sys

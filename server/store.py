@@ -20,7 +20,14 @@ def seed_personas():
     """Copy built-in personas the first time (never overwrite user edits)."""
     for f in sorted((PRESETS / "personas").glob("*.json")):
         dst = PERSONAS_DIR / f.name
-        if not dst.exists():
+        old = None
+        if dst.exists():
+            try:
+                old = json.loads(dst.read_text(encoding="utf-8"))
+            except Exception:
+                old = {}
+        # v1 personas (no character card, 2D avatars) are upgraded to the new presets
+        if old is None or "personality" not in old:
             shutil.copy(f, dst)
 
 
