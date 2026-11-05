@@ -956,5 +956,5 @@ document.addEventListener("keydown", (e) => {
     selectMi($("#mainMenu .mi"));
   } catch (e) { toast("boot: " + e.message, true); console.error(e); }
 })();
-document.addEventListener("pointerdown", () => unlockAudio(), { once: true });
+for (const ev of ["pointerdown", "touchend"]) document.addEventListener(ev, () => { if (ctx.state !== "running" || !unlockAudio.done) { unlockAudio.done = true; unlockAudio(); } }, { passive: true });   // iOS suspends audio after lock / calls
 document.addEventListener("visibilitychange", () => { if (!stage) return; if (document.hidden) stage.stop(); else if (S.screen === "play") stage.start(); });

@@ -9,7 +9,12 @@ export const ctx = new (window.AudioContext || window.webkitAudioContext)({ late
 export const outBus = ctx.createGain();
 export const outInfo = { mode: "direct", extraDelay: 0 };
 outBus.connect(ctx.destination);
-const isChromium = !!window.chrome || /Chrome\/|CriOS|Edg\//.test(navigator.userAgent);
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+// iOS browsers are all WebKit: they already echo-cancel Web Audio, so no loopback there
+const isChromium = !isIOS && (!!window.chrome || /Chrome\/|Edg\//.test(navigator.userAgent));
+// iOS mutes Web Audio when the side silent switch is on; "play-and-record" (mic + speaker) is not muted
+export function setAudioSession(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch {} }
+setAudioSession("play-and-record");
 let outReady = null;
 
 function tuneOpus(sdp) {
@@ -53,6 +58,10 @@ function initOutput() {
 }
 export async function unlockAudio() {
   if (ctx.state !== "running") { try { await ctx.resume(); } catch {} }
+  if (isIOS && !unlockAudio.kicked) {      // a short silent <audio> play inside the tap moves Web Audio to the media channel
+    unlockAudio.kicked = true;
+    try { const a = new Audio("data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA="); a.playsInline = true; a.play().catch(() => {}); } catch {}
+  }
   initOutput();
 }
 // lower the character while the user may be interrupting; restore if it was only noise
