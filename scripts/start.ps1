@@ -6,7 +6,7 @@ $Url = "http://127.0.0.1:$Port"
 $Logs = Join-Path $App "logs"
 New-Item -ItemType Directory -Force -Path $Logs | Out-Null
 
-$Version = "2.1"
+$Version = "2.2"
 function Test-Up { try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "$Url/api/version").Content -match "`"$Version`"" } catch { $false } }
 function Test-Any { try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "$Url/" | Out-Null; $true } catch { [bool]$_.Exception.Response } }
 

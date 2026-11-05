@@ -1,5 +1,5 @@
 """Paths and persistent settings for SADA."""
-APP_VERSION = "2.1"
+APP_VERSION = "2.2"
 import json
 import os
 import sys
@@ -54,10 +54,14 @@ DEFAULT_SETTINGS = {
          "base_url": "http://127.0.0.1:8080/v1", "model": "", "api_key": "", "vision": False},
     ],
     "keys": {"elevenlabs": "", "openai_tts_base": "", "openai_tts_key": "", "openai_tts_model": "tts-1"},
-    "audio": {"interrupt": True, "vad_threshold": 0.5, "silence_ms": 650, "subtitles": True,
-              "sfx": True, "hands_free": True},
+    "audio": {"interrupt": True, "vad_threshold": 0.5, "silence_ms": 450, "subtitles": True,
+              "sfx": True, "hands_free": True,
+              "smart_turn": True,        # Pipecat Smart Turn v3: semantic end-of-turn (waits if you paused mid-sentence)
+              "turn_wait_ms": 1800,      # max extra wait when the sentence sounds unfinished
+              "barge_ms": 450},          # how long you must talk over the character to interrupt it
     "ui": {"dev": False, "choices": True, "quality": "high", "hologram_all": False},
     "last_persona": "sara",
+    "_v": 2,
 }
 
 _lock = threading.Lock()
@@ -83,6 +87,12 @@ def load_settings():
         else:
             user = {}
         s = _merge(DEFAULT_SETTINGS, user)
+        # migrations from older settings files
+        if int(s["llama"].get("ctx", 0)) < 32768:
+            s["llama"]["ctx"] = 32768
+        if user.get("_v", 0) < 2:
+            s["audio"]["silence_ms"] = min(int(s["audio"].get("silence_ms", 450)), 450)
+            s["_v"] = 2
         # make sure built-in providers always exist
         ids = {p["id"] for p in s["providers"]}
         for p in DEFAULT_SETTINGS["providers"]:

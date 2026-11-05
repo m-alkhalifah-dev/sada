@@ -8,6 +8,7 @@ import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { VRMLoaderPlugin, VRMUtils } from "/vendor/vrm/three-vrm.module.min.js";
 import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from "/vendor/vrm/three-vrm-animation.module.min.js";
+import { outBus, outInfo } from "./audio.js";
 import { HeadAudio } from "/vendor/headaudio/headaudio.min.mjs";
 import { ctx } from "./audio.js";
 
@@ -95,8 +96,9 @@ class Character {
     this.stage = stage; this.cfg = cfg; this.id = cfg.id;
     this.root = new THREE.Group(); this.root.name = "char-" + cfg.id;
     this.input = ctx.createGain(); this.analyser = ctx.createAnalyser(); this.analyser.fftSize = 512;
-    this.delay = new DelayNode(ctx, { delayTime: 0.05 });
-    this.input.connect(this.analyser); this.input.connect(this.delay); this.delay.connect(ctx.destination);
+    // the loopback output (echo cancellation) already adds latency, so the lip-sync delay can shrink
+    this.delay = new DelayNode(ctx, { delayTime: Math.max(0, 0.05 - outInfo.extraDelay) });
+    this.input.connect(this.analyser); this.input.connect(this.delay); this.delay.connect(outBus);
     this.buf = new Float32Array(this.analyser.fftSize);
     this.level = 0; this.vis = {}; this.visOut = [0, 0, 0, 0, 0];
     this.moodTarget = {}; this.moodCur = {}; this.blinkT = 0; this.nextBlink = 1 + Math.random() * 3;
@@ -303,6 +305,7 @@ class Character {
   }
 
   update(dt) {
+    if (this._dl !== outInfo.extraDelay) { this._dl = outInfo.extraDelay; this.delay.delayTime.value = Math.max(0, 0.05 - this._dl); }
     this.t += dt;
     const t = this.t;
     if (this.ha) { try { this.ha.update(dt * 1000); } catch {} }

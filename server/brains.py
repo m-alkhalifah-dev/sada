@@ -124,12 +124,25 @@ async def stream_chat(p, messages, temperature=0.7, max_tokens=600, model=None, 
                 yield t
 
 
-async def chat_json(p, messages, schema, max_tokens=500, temperature=0.4):
+def aux_slot(s):
+    """Side jobs (STT, choices, memory) share the last llama slot so they never evict a conversation's
+    cached prompt (llama.cpp picks slots by LRU when prompts contain audio)."""
+    return max(int(s.get("llama", {}).get("parallel", 4)) - 1, 0)
+
+
+def chat_slot(s, key):
+    n = max(int(s.get("llama", {}).get("parallel", 4)) - 1, 1)
+    return sum(map(ord, key or "")) % n
+
+
+async def chat_json(p, messages, schema, max_tokens=500, temperature=0.4, slot=None):
     """One-shot structured call (llama.cpp json_schema grammar; plain JSON prompt for other servers)."""
     body = {"messages": messages, "temperature": temperature, "max_tokens": max_tokens,
             "response_format": {"type": "json_schema", "json_schema": {"name": "out", "schema": schema}}}
     if p["type"] == "lfm3":
         body["chat_template_kwargs"] = {"enable_thinking": False}
+        if slot is not None:
+            body["id_slot"] = int(slot)
     elif p.get("model"):
         body["model"] = p["model"]
     r = await HTTP.post(p["base_url"].rstrip("/") + "/chat/completions", json=body, headers=_hdr(p), timeout=120)
@@ -161,7 +174,8 @@ async def _lfm3_stt(s, pcm, lang_hint):
     body = {"messages": [{"role": "system", "content": sysmsg},
                          {"role": "user", "content": [{"type": "input_audio",
                                                        "input_audio": {"data": wav, "format": "wav"}}]}],
-            "temperature": 0, "max_tokens": 300, "chat_template_kwargs": {"enable_thinking": False}}
+            "temperature": 0, "max_tokens": 300, "chat_template_kwargs": {"enable_thinking": False},
+            "id_slot": aux_slot(s)}
     r = await HTTP.post(p["base_url"].rstrip("/") + "/chat/completions", json=body)
     r.raise_for_status()
     return (r.json()["choices"][0]["message"].get("content") or "").strip()

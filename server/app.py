@@ -27,7 +27,8 @@ import tts_engines  # noqa: E402
 from audio_utils import wav_to_pcm16  # noqa: E402
 from config import APP_VERSION, DATA, MODELS, UPLOADS, WEB, load_settings, provider, save_settings  # noqa: E402
 from llama_manager import brain, brain_extra_args, cloner, find_server, ffmpeg_dir  # noqa: E402
-from session import Session  # noqa: E402
+from session import SESSIONS, Session  # noqa: E402
+import turn as turn_detect  # noqa: E402
 
 USER_AVATARS = DATA / "avatars"
 USER_AVATARS.mkdir(exist_ok=True)
@@ -52,6 +53,13 @@ async def lifespan(app):
     store.seed_scenes()
     sysstats.start()
     bg(start_brain())
+    bg(brain.watchdog())
+    bg(turn_detect.ensure())
+
+    def brain_event(ev):
+        for se in list(SESSIONS):
+            se.spawn(se.send(t="brain", s=ev))
+    brain.on_event = brain_event
     r = remote.cfg()
     if r.get("mode") in ("tailnet", "public"):
         bg(remote.apply(r["mode"], load_settings().get("app_port", 7860)))
@@ -522,7 +530,11 @@ async def ws_endpoint(ws: WebSocket):
             elif t == "continue":
                 await sess.continue_scene()
             elif t == "user_audio":
-                await sess.on_user_audio(m["pcm"], m.get("attachments") or [])
+                await sess.on_user_audio(m["pcm"], m.get("attachments") or [], ptt=bool(m.get("ptt")))
+            elif t == "speech_start":
+                await sess.on_speech_start()
+            elif t == "speech_misfire":
+                await sess.on_speech_misfire()
             elif t == "user_text":
                 await sess.on_user_text(m.get("text", ""), m.get("attachments") or [])
             elif t == "cancel":

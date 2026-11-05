@@ -49,6 +49,11 @@ class LlamaInstance:
         self.error = ""
         self.backend_used = ""
         self._lock = asyncio.Lock()
+        self.cfg = None
+        self.backend_req = None
+        self.extra = None
+        self.restarts = 0
+        self.on_event = None      # callback(str) for user-visible notices
 
     @property
     def base(self):
@@ -110,11 +115,18 @@ class LlamaInstance:
                 else:
                     args += ["-ngl", "0"]
                 args += list(extra or []) + list(cfg.get("extra_args", []))
-                log = open(LOGS / f"llama-{self.name}.log", "w", encoding="utf-8", errors="ignore")
+                lp = LOGS / f"llama-{self.name}.log"
+                if lp.exists():   # keep the previous run (crash diagnostics)
+                    try:
+                        lp.replace(lp.with_suffix(".prev.log"))
+                    except Exception:
+                        pass
+                log = open(lp, "w", encoding="utf-8", errors="ignore")
                 log.write("CMD: " + " ".join(args) + "\n")
                 log.flush()
                 flags = subprocess.CREATE_NO_WINDOW if IS_WIN else 0
                 self.status = "starting"
+                self.cfg, self.backend_req, self.extra = cfg, backend, extra
                 self.proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, creationflags=flags,
                                              cwd=str(exe.parent))
                 t0 = time.time()
@@ -131,9 +143,37 @@ class LlamaInstance:
             return False
 
 
+    async def watchdog(self):
+        """Restart llama-server if it dies (e.g. a GGML_ASSERT) so voice keeps working."""
+        while True:
+            await asyncio.sleep(3)
+            if self.status != "ready" or self.cfg is None or self.backend_used == "external":
+                continue
+            if self.running():
+                continue
+            self.restarts += 1
+            print(f"llama-server ({self.name}) exited (code {self.proc.returncode if self.proc else '?'}); restarting")
+            self.status = "starting"
+            if self.on_event:
+                self.on_event("restarting")
+            self.proc = None
+            ok = await self.start(self.cfg, self.backend_req, extra=self.extra)
+            if self.on_event:
+                self.on_event("ready" if ok else "error")
+
+
 def brain_extra_args(cfg):
-    a = ["--reasoning", "off", "--metrics", "--slots", "-c", str(cfg.get("ctx", 16384)), "-np", str(cfg.get("parallel", 4)),
-         "--media-path", str(UPLOADS) + os.sep]
+    # -kvu: one KV pool shared by all slots, so every slot can use the whole context
+    # (without it -c 16384 -np 4 left only 4096 tokens per conversation and llama-server aborted when a chat grew)
+    a = ["--reasoning", "off", "--metrics", "--slots", "-c", str(max(int(cfg.get("ctx", 32768)), 8192)),
+         "-np", str(cfg.get("parallel", 4)), "-kvu",
+         # LFM3 mixes short-conv layers with 256-token sliding-window attention. With the default cache the
+         # prompt could never be reused, so every reply re-read the whole persona + history. --swa-full keeps
+         # the full attention cache and -cms 64 lets llama.cpp checkpoint the conv state -> only new tokens
+         # are processed (measured: 499 -> 4 prompt tokens for a repeated prefix).
+         # --no-cache-idle-slots: with a unified KV pool llama.cpp otherwise wipes idle slots whenever another
+         # request (STT, TTS, choices) starts, which threw the conversation's cache away every turn.
+         "--swa-full", "-cms", "64", "--no-cache-idle-slots", "--media-path", str(UPLOADS) + os.sep]
     fd = ffmpeg_dir()
     if fd:
         a += ["--video-ffmpeg-dir", str(fd)]

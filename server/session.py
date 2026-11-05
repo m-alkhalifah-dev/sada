@@ -17,12 +17,16 @@ import brains
 import memory
 import store
 import tts_engines
+import turn as turn_detect
 from audio_utils import SentenceChunker, clean_for_speech, detect_lang, pcm16_to_wav
 from config import load_settings, provider
 from llama_manager import brain
 
+SESSIONS: set = set()
+HISTORY_CHARS = 18000      # prompt budget guard (≈6-9k tokens) so a long chat never overflows the context
+
 MOOD_RE = re.compile(r"^\s*\[(neutral|happy|angry|sad|fear|disgust|love|sleep|surprised|relaxed)\]\s*", re.I)
-STRAY_TAG = re.compile(r"\[(neutral|happy|angry|sad|fear|disgust|love|sleep|surprised|relaxed)\]\s*", re.I)
+STRAY_TAG = re.compile(r"\[(neutral|happy|angry|sad|fear|disgust|love|sleep|surprised|relaxed|time [^\]]{0,12})\]\s*", re.I)
 ACTION_RE = re.compile(r"\*([^*\n]{1,80})\*")
 
 # action text -> avatar gesture / mood (Arabic + English keywords)
@@ -84,7 +88,7 @@ def lang_rule(lang, user_lang=None):
 
 def system_prompt(p, mem=None, native=False, scene=None, user_lang=None):
     lang = p.get("lang", "ar")
-    now = dt.datetime.now().strftime("%Y-%m-%d %H:%M (%A)")
+    now = dt.datetime.now().strftime("%Y-%m-%d (%A), around %H:00")   # hourly: keeps the prompt cache valid
     style = STYLE["ar" if lang == "ar" else "en"]
     if native:   # the speech model would read tags / actions aloud
         style = ("Speak naturally in short sentences. Do not use tags, asterisks, lists or emoji." if lang != "ar"
@@ -100,7 +104,7 @@ def system_prompt(p, mem=None, native=False, scene=None, user_lang=None):
         if cb:
             out.append(cb)
     out.append(style + " " + lang_rule(lang, user_lang))
-    out.append(f"Current local time: {now}.")
+    out.append(f"Today: {now}.")
     return "\n\n".join(x for x in out if x)
 
 
@@ -137,6 +141,15 @@ class Session:
         self.send_lock = asyncio.Lock()
         self.dev = False
         self.last_speaker = None
+        self.role = "admin"
+        # turn-taking
+        self.pending = None          # user audio waiting for end-of-turn decision
+        self.hold_task = None
+        self.last_commit = None      # last committed user audio (merged if the user keeps talking)
+        self.audible = False         # has the current reply produced audio yet?
+        self.idle_jobs: set = set()  # choices / memory / prefill: cancelled as soon as the user talks
+        self.need_summary = False
+        SESSIONS.add(self)
 
     # ------------------------------------------------------------ io
     async def send(self, **m):
@@ -191,9 +204,52 @@ class Session:
         await self.send(t="ready", persona=self.persona, scene=self._scene_public(),
                         history=self.history[-12:], memory={"summary": m.get("summary", ""),
                                                             "turns": len(m.get("turns", []))})
+        self.pending, self.last_commit = None, None
+        self._cancel_hold()
+        self._cancel_idle()
         if greet and not self.history:
             self.turn += 1
             self.task = asyncio.create_task(self._greet(self.turn))
+        elif not self.native and not self.scene:
+            self.idle(self._prefill())
+
+    def _window(self, n=16):
+        start = max(0, len(self.history) - n)
+        start -= start % 8
+        return self.history[start:]
+
+    def _history_msgs(self):
+        return [{"role": h["role"], "content": h["content"]} for h in self._window()]
+
+    async def _prefill(self):
+        """Process the persona prompt + history now, so the next reply only has to read the new message."""
+        p = self.persona
+        prov = provider(self.s, p.get("brain", {}).get("provider", "lfm3-local"))
+        if prov["type"] != "lfm3" or self.native or self.scene:
+            return
+        await asyncio.sleep(0.3)
+        mem = memory.load(self.mem_key) if p.get("memory", True) else None
+        msgs = self._fit([{"role": "system", "content": system_prompt(p, mem)}] + self._history_msgs() +
+                         [{"role": "user", "content": "."}])
+        try:
+            async for _ in brains.stream_chat(prov, msgs, max_tokens=1, slot=brains.chat_slot(self.s, self.mem_key)):
+                pass
+        except Exception:
+            pass
+
+    @staticmethod
+    def _fit(msgs, budget=HISTORY_CHARS):
+        """Drop the oldest history messages until the prompt fits the budget (system + last message always kept)."""
+        def size(m):
+            c = m["content"]
+            return len(c) if isinstance(c, str) else sum(len(x.get("text", "")) + 400 for x in c)
+        total = sum(size(m) for m in msgs)
+        out = list(msgs)
+        while total > budget and len(out) > 2:
+            total -= size(out.pop(1))
+        if len(out) > 1 and out[1]["role"] == "assistant" and out[0]["role"] == "system":
+            out.pop(1)    # history must not start with an assistant line after trimming
+        return out
 
     def _scene_public(self):
         if not self.scene:
@@ -203,8 +259,27 @@ class Session:
                          "color": (p.get("avatar") or {}).get("color")} for p in self.scene["personas"]]}
 
     async def close(self):
+        SESSIONS.discard(self)
+        self._cancel_hold()
+        self._cancel_idle()
         await self.cancel()
         await self.close_rt()
+
+    def idle(self, coro):
+        t = asyncio.create_task(coro)
+        self.idle_jobs.add(t)
+        t.add_done_callback(self.idle_jobs.discard)
+        return t
+
+    def _cancel_idle(self):
+        for t in list(self.idle_jobs):
+            t.cancel()
+        self.idle_jobs.clear()
+
+    def _cancel_hold(self):
+        if self.hold_task and not self.hold_task.done():
+            self.hold_task.cancel()
+        self.hold_task = None
 
     async def close_rt(self):
         if self.rt:
@@ -225,19 +300,89 @@ class Session:
                 pass
 
     # ------------------------------------------------------------ entry points
-    async def on_user_audio(self, pcm_b64, attachments):
+    # Turn-taking (ideas from Pipecat Smart Turn + LiveKit endpointing):
+    #   browser VAD sends a segment after a short pause -> Smart Turn decides "finished?" ->
+    #   finished: answer now | unfinished: hold up to turn_wait_ms for the rest of the sentence.
+    #   If the user keeps talking right after we committed (before any reply audio), merge and redo.
+    async def on_user_audio(self, pcm_b64, attachments, ptt=False):
+        pcm = base64.b64decode(pcm_b64)
+        if len(pcm) < 16000 * 2 * 0.25:          # < 250 ms: a click or a breath
+            return
+        now = time.perf_counter()
+        a = self.s.get("audio", {})
+        if (self.pending is None and self.last_commit and self.task and not self.task.done() and not self.audible
+                and now - self.last_commit["t"] < 8):
+            await self.cancel()
+            self.pending = {"pcm": bytearray(self.last_commit["pcm"]), "atts": list(self.last_commit["atts"]),
+                            "t0": self.last_commit["t0"], "merged": True}
+        if self.pending:
+            self.pending["pcm"] += pcm
+            self.pending["atts"] += list(attachments or [])
+        else:
+            self.pending = {"pcm": bytearray(pcm), "atts": list(attachments or []), "t0": now}
+        self.pending["t_end"] = now
+        self._cancel_hold()
+        if ptt or not a.get("smart_turn", True) or not turn_detect.available() or len(self.pending["pcm"]) > 16000 * 2 * 14:
+            return await self._commit()
+        p = await turn_detect.complete_probability(bytes(self.pending["pcm"]))
+        if self.pending is None:
+            return
+        self.pending["p"] = p
+        if p is None or p >= 0.5:
+            return await self._commit()
+        wait = max(500, int(a.get("turn_wait_ms", 1800)) * (1 - p))
+        await self.send(t="hold", ms=int(wait), p=round(p, 2))
+        self.hold_task = asyncio.create_task(self._hold(wait / 1000))
+
+    async def _hold(self, sec):
+        try:
+            await asyncio.sleep(sec)
+        except asyncio.CancelledError:
+            return
+        self.hold_task = None
+        await self._commit()
+
+    async def on_speech_start(self):
+        """The user started talking again while we were holding: keep waiting for that segment."""
+        if self.hold_task:
+            self._cancel_hold()
+            if self.pending:
+                self.pending["resumed"] = True
+
+    async def on_speech_misfire(self):
+        if self.pending and not self.hold_task and not (self.task and not self.task.done()):
+            self.hold_task = asyncio.create_task(self._hold(0.4))
+
+    async def _commit(self):
+        pd, self.pending = self.pending, None
+        self._cancel_hold()
+        if not pd:
+            return
         await self.cancel()
+        self._cancel_idle()
+        now = time.perf_counter()
+        self.last_commit = {"pcm": bytes(pd["pcm"]), "atts": pd["atts"], "t": now, "t0": pd["t0"]}
+        self.audible = False
         self.turn += 1
-        self.task = asyncio.create_task(self._turn(self.turn, base64.b64decode(pcm_b64), None, attachments))
+        extra = {"turn_p": round(pd["p"], 2) if pd.get("p") is not None else None,
+                 "turn_hold_ms": int((now - pd["t_end"]) * 1000), "merged": bool(pd.get("merged")),
+                 "audio_in_s": round(len(pd["pcm"]) / 32000, 2)}
+        self.task = asyncio.create_task(self._turn(self.turn, bytes(pd["pcm"]), None, pd["atts"], extra=extra))
 
     async def on_user_text(self, text, attachments):
+        self.pending = None
+        self._cancel_hold()
         await self.cancel()
+        self._cancel_idle()
+        self.last_commit = None
+        self.audible = False
         self.turn += 1
         self.task = asyncio.create_task(self._turn(self.turn, None, text, attachments))
 
     async def continue_scene(self):
         """Let the characters keep talking without the user (scene 'continue' button)."""
         await self.cancel()
+        self._cancel_idle()
         self.turn += 1
         self.task = asyncio.create_task(self._turn(self.turn, None, None, [], cont=True))
 
@@ -246,8 +391,17 @@ class Session:
         if not self.persona.get("memory", True):
             return
         memory.add_turns(self.mem_key, msgs)
-        p = provider(self.s, "lfm3-local")
-        self.spawn(memory.maybe_summarize(self.mem_key, lambda m, sc: brains.chat_json(p, m, sc)))
+        self.need_summary = True
+
+    async def _after_turn(self, turn):
+        """Background work after a reply - runs only while the user is quiet (cancelled when they speak)."""
+        await self._prefill()
+        await self._choices(turn)
+        if self.need_summary and self.persona.get("memory", True):
+            await asyncio.sleep(2)
+            p = provider(self.s, "lfm3-local")
+            await memory.maybe_summarize(self.mem_key, lambda m, sc: brains.chat_json(p, m, sc, slot=brains.aux_slot(self.s)))
+            self.need_summary = False
 
     async def _choices(self, turn):
         if not self.s.get("ui", {}).get("choices", True):
@@ -270,7 +424,7 @@ class Session:
                 {"role": "user", "content": convo}]
         try:
             t0 = time.perf_counter()
-            r = await brains.chat_json(p, msgs, schema, max_tokens=160, temperature=0.8)
+            r = await brains.chat_json(p, msgs, schema, max_tokens=160, temperature=0.8, slot=brains.aux_slot(self.s))
             seen = {h["content"].strip()[:40] for h in self.history[-8:]}
             items = []
             for c in r.get("choices", []):
@@ -334,6 +488,7 @@ class Session:
                     data, mime, eng, ms = await cur
                     if "first_audio_ms" not in met:
                         met["first_audio_ms"] = int((time.perf_counter() - met["_t0"]) * 1000)
+                    self.audible = True
                     met.setdefault("tts_ms", []).append(ms)
                     met["tts_engine"] = eng
                     await self.send(t="audio", turn=turn, who=who, seq=seq, mime=mime,
@@ -358,6 +513,8 @@ class Session:
             return msgs
         name = self._name(p) or p.get("name_en") or p.get("name")
         note = p.get("post_history") or f"(Reply as {name}: 1-3 short spoken sentences, start with a mood tag, stay in character.)"
+        if getattr(self, "_ul", None):
+            note += " " + lang_rule(p.get("lang", "ar"), self._ul)
         last = dict(msgs[-1])
         if isinstance(last["content"], str):
             last["content"] = last["content"] + "\n\n" + note
@@ -365,7 +522,7 @@ class Session:
             last["content"] = list(last["content"]) + [{"type": "text", "text": note}]
         return msgs[:-1] + [last]
 
-    async def _generate(self, turn, p, msgs, met, who=None, slot=None):
+    async def _generate(self, turn, p, msgs, met, who=None, slot=None, on_llm_done=None):
         """LLM stream -> subtitles + mood + gestures + sentence TTS. Returns the clean reply text."""
         who = who or p["id"]
         prov = provider(self.s, p.get("brain", {}).get("provider", "lfm3-local"))
@@ -426,6 +583,8 @@ class Session:
         finally:
             await q.put(None)
         met["llm_ms"] = int((time.perf_counter() - t_llm) * 1000)
+        if on_llm_done:
+            on_llm_done()
         tm, us = stats.get("timings") or {}, stats.get("usage") or {}
         met.update({"provider": prov["name"], "model": stats.get("model"),
                     "prompt_tokens": us.get("prompt_tokens") or tm.get("prompt_n"),
@@ -468,8 +627,9 @@ class Session:
     def _name(self, p):
         return self.scene["names"][p["id"]] if self.scene else (p.get("name") or "")
 
-    async def _turn(self, turn, pcm, text, atts, cont=False):
+    async def _turn(self, turn, pcm, text, atts, cont=False, extra=None):
         met = {"_t0": time.perf_counter(), "mode": "scene" if self.scene else ("native" if self.native else "cascade")}
+        met.update({k: v for k, v in (extra or {}).items() if v is not None})
         try:
             await self.send(t="status", s="thinking", turn=turn)
             if self.scene:
@@ -480,11 +640,14 @@ class Session:
                 await self._cascade_turn(turn, pcm, text, atts, met)
             met["total_ms"] = int((time.perf_counter() - met.pop("_t0")) * 1000)
             await self.send(t="metrics", turn=turn, **met)
-            self.spawn(self._choices(turn))
+            self.idle(self._after_turn(turn))
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            await self.send(t="error", turn=turn, msg=str(e)[:400])
+            msg = str(e) or repr(e)
+            if "ConnectError" in repr(e) or "connection attempts failed" in msg:
+                msg = "brain-restarting"
+            await self.send(t="error", turn=turn, msg=msg[:400])
         finally:
             await self.send(t="status", s="idle", turn=turn)
 
@@ -495,14 +658,16 @@ class Session:
         stt_task = None
         if pcm is not None:
             if listen_direct:
-                stt_task = asyncio.create_task(self._stt(pcm, lang_hint, met))
+                # the LLM hears the audio itself; the transcript (for subtitles/memory) is made after the
+                # reply so it doesn't compete with the answer for the GPU
                 wav = base64.b64encode(pcm16_to_wav(pcm, 16000)).decode()
                 parts.append({"type": "input_audio", "input_audio": {"data": wav, "format": "wav"}})
             else:
                 text = await self._stt(pcm, lang_hint, met)
-                await self.send(t="user", turn=turn, text=text)
                 if not text.strip():
+                    await self.send(t="nohear", turn=turn)
                     return None, None, None
+                await self.send(t="user", turn=turn, text=text)
         if text:
             parts.append({"type": "text", "text": text})
         if notes:
@@ -524,19 +689,26 @@ class Session:
         if not parts:
             return
         mem = memory.load(self.mem_key) if p.get("memory", True) else None
-        ul = detect_lang(text, None) if text else None
-        msgs = [{"role": "system", "content": system_prompt(p, mem, user_lang=ul)}] + \
-               [{"role": h["role"], "content": h["content"]} for h in self.history[-16:]]
+        self._ul = detect_lang(text, None) if text else None
+        msgs = [{"role": "system", "content": system_prompt(p, mem)}] + self._history_msgs()
         msgs.append({"role": "user", "content": parts if len(parts) > 1 or parts[0]["type"] != "text" else parts[0]["text"]})
+        msgs = self._fit(msgs)
         if self.dev:
             await self.send(t="prompt", turn=turn, messages=self._dev_prompt(msgs))
-        reply = await self._generate(turn, p, msgs, met)
+        lang_hint = p.get("lang", "auto") if p.get("stt_lang_lock") else "auto"
+
+        def start_stt():
+            nonlocal stt_task
+            if listen and pcm is not None:
+                stt_task = asyncio.create_task(self._stt(pcm, lang_hint, met))
+        reply = await self._generate(turn, p, msgs, met, on_llm_done=start_stt,
+                                     slot=brains.chat_slot(self.s, self.mem_key) if prov["type"] == "lfm3" else None)
         if stt_task:
             try:
                 text = await asyncio.wait_for(stt_task, 25)
             except Exception:
                 text = "(voice)"
-            await self.send(t="user", turn=turn, text=text)
+            await self.send(t="user", turn=turn, text=text or "🎤")
         utext = (text or "") + (f" [attached: {', '.join(a.get('name', 'file') for a in atts)}]" if atts else "")
         new = [{"role": "user", "content": utext or "(voice)"}, {"role": "assistant", "content": reply}]
         self.history += new
@@ -569,8 +741,8 @@ class Session:
 
     def _scene_msgs(self, p, mem):
         last_u = next((h["content"] for h in reversed(self.history) if h["role"] == "user"), "")
-        ul = detect_lang(last_u, None) if last_u else None
-        msgs = [{"role": "system", "content": system_prompt(p, mem, scene=self.scene, user_lang=ul)}]
+        self._ul = detect_lang(last_u, None) if last_u else None
+        msgs = [{"role": "system", "content": system_prompt(p, mem, scene=self.scene)}]
         me = self._name(p)
         for h in self.history[-20:]:
             if h["role"] == "assistant" and h.get("name") == me:
@@ -580,7 +752,7 @@ class Session:
                 msgs.append({"role": "user", "content": f"{who}: {h['content']}"})
         if msgs[-1]["role"] != "user":
             msgs.append({"role": "user", "content": "(continue the scene)"})
-        return msgs
+        return self._fit(msgs)
 
     async def _scene_turn(self, turn, pcm, text, atts, met, cont):
         p0 = self.scene["personas"][0]
@@ -606,7 +778,7 @@ class Session:
             if self.dev:
                 await self.send(t="prompt", turn=turn, who=p["id"], messages=self._dev_prompt(msgs))
             m2 = {"_t0": met["_t0"]}
-            reply = await self._generate(turn, p, msgs, m2, who=p["id"], slot=self.scene["ids"].index(p["id"]))
+            reply = await self._generate(turn, p, msgs, m2, who=p["id"], slot=min(self.scene["ids"].index(p["id"]), max(brains.aux_slot(self.s) - 1, 0)))
             for k in ("ttft_ms", "first_audio_ms", "stt_ms"):
                 if k in m2 and k not in met:
                     met[k] = m2[k]
@@ -661,8 +833,6 @@ class Session:
         stt_task = None
         t_in = time.perf_counter()
         if pcm is not None:
-            lang_hint = self.persona.get("lang", "auto") if self.persona.get("stt_lang_lock") else "auto"
-            stt_task = asyncio.create_task(self._stt(pcm, lang_hint, met))
             x = np.frombuffer(pcm, dtype=np.int16)
             if self.rt_rate != 16000:
                 n = int(len(x) * self.rt_rate / 16000)
@@ -689,6 +859,7 @@ class Session:
                     await self.send(t="delta", turn=turn, who=self.persona["id"], text=ev["delta"])
                 elif ty == "response.output_audio.delta":
                     met.setdefault("first_audio_ms", int((time.perf_counter() - met["_t0"]) * 1000))
+                    self.audible = True
                     audio_bytes += len(ev["delta"]) * 3 // 4
                     await self.send(t="pcm", turn=turn, who=self.persona["id"], rate=rate, b64=ev["delta"])
                 elif ty == "response.done":
@@ -705,6 +876,9 @@ class Session:
         met["llm_ms"] = int((time.perf_counter() - t_in) * 1000)
         met["audio_out_s"] = round(audio_bytes / 2 / rate, 2)
         met.update({"provider": "LFM3 realtime", "tts_engine": "lfm3-native", "text_deltas": n_text})
+        if pcm is not None:
+            lang_hint = self.persona.get("lang", "auto") if self.persona.get("stt_lang_lock") else "auto"
+            stt_task = asyncio.create_task(self._stt(pcm, lang_hint, met))
         if stt_task:
             try:
                 text = await asyncio.wait_for(stt_task, 25)

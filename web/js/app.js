@@ -1,5 +1,5 @@
 import { t, setLang, L } from "./i18n.js";
-import { ctx, unlockAudio, Player, Mic, Recorder, b64ToBytes, bytesToB64, floatToPCM16, encodeWav, blobToMono } from "./audio.js";
+import { ctx, unlockAudio, duck, outInfo, Player, Mic, Recorder, b64ToBytes, bytesToB64, floatToPCM16, encodeWav, blobToMono } from "./audio.js";
 import { Stage, thumbFor, ANIMS } from "./stage.js";
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -553,6 +553,9 @@ function renderSettings() {
     field(t("interrupt"), chk(A.interrupt, (v) => (A.interrupt = v)), "f row"),
     field(`${t("vad")} (${A.vad_threshold})`, inp(A.vad_threshold, (v) => (A.vad_threshold = v), "range", { min: 0.2, max: 0.95, step: 0.05 })),
     field(t("silence"), inp(A.silence_ms, (v) => (A.silence_ms = v), "number", { min: 250, max: 3000, step: 50 })),
+    field(t("smartturn"), chk(A.smart_turn !== false, (v) => (A.smart_turn = v)), "f row"),
+    field(t("turnwait"), inp(A.turn_wait_ms ?? 1800, (v) => (A.turn_wait_ms = v), "number", { min: 0, max: 5000, step: 100 })),
+    field(t("bargems"), inp(A.barge_ms ?? 450, (v) => (A.barge_ms = v), "number", { min: 150, max: 2000, step: 50 })),
     h("div", { class: "hint" }, "Headphones avoid echo. With speakers, keep echo-cancellation on (default) or raise sensitivity.")));
   B.append(h("div", { class: "box" }, h("h3", {}, "🔑 " + t("keys")),
     field("ElevenLabs API key", inp(K.elevenlabs, (v) => (K.elevenlabs = v), "password")),
@@ -561,7 +564,7 @@ function renderSettings() {
 }
 $("#setSave").onclick = async () => {
   S.settings = await api("/api/settings", { method: "PUT", json: S.settings });
-  setLang(S.settings.ui_lang); applyI18n(); renderSettings(); mic.setSensitivity(S.settings.audio.vad_threshold, S.settings.audio.silence_ms);
+  setLang(S.settings.ui_lang); applyI18n(); renderSettings(); mic.setSensitivity(S.settings.audio.vad_threshold, S.settings.audio.silence_ms, S.settings.audio.barge_ms);
   if (stage) stage.quality(S.settings.ui.quality || "high"); toast(t("saved") + " ✓");
 };
 $("#langBtn").onclick = async () => { S.settings.ui_lang = L() === "ar" ? "en" : "ar"; await api("/api/settings", { method: "PUT", json: { ui_lang: S.settings.ui_lang } }); setLang(S.settings.ui_lang); applyI18n(); refreshMenu(); };
@@ -611,17 +614,38 @@ function getStage() {
 }
 player.resolveOut = (who) => (stage && (stage.get(who) || stage.get(S.cast?.[0]))?.input) || null;
 player.onclip = (who) => { if (stage) stage.setActive(who); const n = castName(who); if (S.scene && n) $("#whoSpeaking").textContent = n; };
-player.onstart = () => setState("speaking");
-player.onend = () => { if (S.state === "speaking") setState("idle"); };
+player.onstart = () => { S.playStart = performance.now(); mic.setAgentTalking(true); if (S.state !== "listening") setState("speaking"); };
+player.onend = () => { mic.setAgentTalking(false); S.barge = false; duck(false); if (S.state === "speaking") setState("idle"); };
+// Barge-in (LiveKit-style): while the character talks, speech first only ducks its volume; it is a real
+// interruption only after barge_ms of confirmed speech. Noise / a cough / echo -> volume comes back.
 const mic = new Mic({
   onStart: () => {
     S.userSpeaking = true;
-    S.merge = S.state === "thinking" && !player.playing && S.lastPCM && (performance.now() - S.lastSent < 15000);
-    if (player.playing && S.settings.audio.interrupt) { player.stop(); wsSend({ t: "cancel" }); }
+    if (player.playing) {
+      if (S.settings.audio.interrupt) { S.barge = true; duck(true); }
+      return;
+    }
+    wsSend({ t: "speech_start" });
     setState("listening");
   },
-  onEnd: (f32) => { S.userSpeaking = false; sendAudio(f32); },
-  onMisfire: () => { S.userSpeaking = false; if (S.state === "listening") setState("idle"); },
+  onRealStart: () => {
+    if (!S.barge) return;
+    S.barge = false;
+    if (player.playing) { player.stop(); wsSend({ t: "cancel" }); }
+    duck(false); wsSend({ t: "speech_start" }); setState("listening");
+  },
+  onEnd: (f32, ptt) => {
+    S.userSpeaking = false;
+    if (ptt) return sendAudio(f32, true);
+    if (S.barge || (player.playing && !S.settings.audio.interrupt)) { S.barge = false; duck(false); return; }
+    sendAudio(f32);
+  },
+  onMisfire: () => {
+    S.userSpeaking = false;
+    if (S.barge) { S.barge = false; duck(false); return; }
+    wsSend({ t: "speech_misfire" });
+    if (S.state === "listening") setState("idle");
+  },
   onLevel: (lv, speech) => { $("#micBtn").style.setProperty("--lv", 1 + Math.min(0.4, lv * 4)); $("#micBtn").classList.toggle("hot", !!speech); dev.vad = speech ? 1 : 0; },
 });
 
@@ -636,6 +660,7 @@ function connectWS() {
     if (S.ws && S.ws.readyState === 1) return res();
     const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`); S.ws = ws;
     ws.onopen = () => { player.turn = -1; wsSend({ t: "dev", on: !!S.settings.ui?.dev }); res(); };
+    clearInterval(S.pingT); S.pingT = setInterval(() => wsSend({ t: "ping" }), 20000);   // keep proxies / Funnel from idling the socket
     ws.onmessage = (ev) => onServer(JSON.parse(ev.data));
     ws.onclose = () => { S.ws = null; if (S.screen === "play") setTimeout(async () => { await connectWS(); wsSend({ t: "start", persona: S.scene ? null : S.persona.id, scene: S.scene?.id, greet: false }); }, 1500); };
   });
@@ -673,6 +698,9 @@ function onServer(m) {
       showSub(m.text, true); S.aMsg.querySelector(".mt").textContent += m.text; break;
     case "mood": stage?.get(m.who || S.cast?.[0])?.setMood(m.mood); break;
     case "gesture": stage?.get(m.who || S.cast?.[0])?.gesture(m.g); break;
+    case "hold": if (S.state !== "speaking") setState("listening"); break;
+    case "nohear": if (curMsg && curMsg.dataset.pending) { curMsg.remove(); curMsg = null; } $("#userSubs").textContent = ""; toast(t("nohear")); break;
+    case "brain": toast(m.s === "restarting" ? t("brain_restart") : m.s === "ready" ? "🧠 ✓" : "🧠 ✗", m.s !== "ready"); break;
     case "audio": player.enqueueClip(m.turn, b64ToBytes(m.b64), m.who); break;
     case "pcm": player.enqueuePCM(m.turn, b64ToBytes(m.b64), m.rate || 24000, m.who); break;
     case "done": S.aMsg = null; subTimer = setTimeout(() => { if (!player.playing) $("#subs").innerHTML = ""; }, 7000); break;
@@ -680,7 +708,7 @@ function onServer(m) {
     case "metrics": dev.turns.push(m); if (dev.turns.length > 60) dev.turns.shift(); renderDev(); break;
     case "prompt": dev.prompt = m.messages; break;
     case "warn": console.warn(m.msg); toast(m.msg, true); break;
-    case "error": toast("⚠ " + m.msg, true); setState("idle"); break;
+    case "error": toast("⚠ " + (m.msg === "brain-restarting" ? t("brain_restart") : m.msg), true); setState("idle"); break;
   }
 }
 const whoByName = (n) => S.castPersonas?.find((p) => pname(p) === n || p.name === n || p.name_en === n)?.id || null;
@@ -816,17 +844,13 @@ function pttDown() { if (player.playing && S.settings.audio.interrupt) { player.
 function pttUp() { if (!mic.ptt) return; mic.pttUp(); $("#micBtn").classList.remove("on"); }
 $("#contBtn").onclick = () => { clearChoices(); wsSend({ t: "continue" }); setState("thinking"); };
 
-function sendAudio(f32) {
-  let pcm = floatToPCM16(f32);
-  if (S.merge && S.lastPCM) {
-    const m = new Int16Array(S.lastPCM.length + pcm.length); m.set(S.lastPCM); m.set(pcm, S.lastPCM.length); pcm = m;
-    if (curMsg && curMsg.dataset.pending) curMsg.remove();
-  } else if (curMsg && curMsg.dataset.pending) { curMsg.querySelector(".mt").textContent = "🎤 (…)"; delete curMsg.dataset.pending; }
-  S.merge = false; S.lastPCM = pcm; S.lastSent = performance.now();
+function sendAudio(f32, ptt = false) {
+  const pcm = floatToPCM16(f32);
   const atts = S.atts.splice(0); drawAtts(); clearChoices();
-  curMsg = logMsg("u", "🎤 …", atts); curMsg.dataset.pending = "1";
+  // the server merges segments of one sentence (Smart Turn), so keep a single pending bubble
+  if (!(curMsg && curMsg.dataset.pending)) { curMsg = logMsg("u", "🎤 …", atts); curMsg.dataset.pending = "1"; }
   $("#userSubs").textContent = "🎤 …";
-  wsSend({ t: "user_audio", pcm: bytesToB64(new Uint8Array(pcm.buffer)), attachments: atts });
+  wsSend({ t: "user_audio", pcm: bytesToB64(new Uint8Array(pcm.buffer)), attachments: atts, ptt });
   setState("thinking");
 }
 function sendText() {
@@ -927,7 +951,7 @@ document.addEventListener("keydown", (e) => {
     if (/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) && !S.settings.ui.quality_set) S.settings.ui.quality = "medium";
     if (S.role === "admin") api("/api/remote").then((r) => { if (r.url && r.mode !== "off") { const a = $("#phoneLink"); a.href = "#"; a.onclick = (e) => { e.preventDefault(); go("remote"); }; a.textContent = (r.mode === "public" ? "🌍 " : "🔒 ") + r.url.replace("https://", ""); a.classList.remove("hidden"); } }).catch(() => {});
     if (S.settings.ui.dev && S.role === "admin") { $("#dev").classList.remove("hidden"); dev.timer = setInterval(pollSys, 2000); }
-    mic.setSensitivity(S.settings.audio.vad_threshold, S.settings.audio.silence_ms);
+    mic.setSensitivity(S.settings.audio.vad_threshold, S.settings.audio.silence_ms, S.settings.audio.barge_ms);
     S.micMode = S.settings.audio.hands_free ? "handsfree" : "ptt"; $("#micMode").value = S.micMode;
     selectMi($("#mainMenu .mi"));
   } catch (e) { toast("boot: " + e.message, true); console.error(e); }
