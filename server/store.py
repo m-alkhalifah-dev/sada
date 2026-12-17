@@ -9,10 +9,22 @@ from pathlib import Path
 from config import PERSONAS_DIR, VOICES_DIR, ROOT
 
 PRESETS = ROOT / "server" / "presets"
+ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,96}$")   # 96: room for older long voice ids
+
+
+class BadId(ValueError):
+    pass
+
+
+def safe_id(x) -> str:
+    """Ids become file/folder names: letters, digits, _ and - only (no separators, no dots)."""
+    if isinstance(x, str) and ID_RE.match(x):
+        return x
+    raise BadId("bad id")
 
 
 def _slug(s: str) -> str:
-    s = re.sub(r"[^a-zA-Z0-9_-]+", "-", s or "").strip("-").lower()
+    s = re.sub(r"[^a-zA-Z0-9_-]+", "-", s or "").strip("-").lower()[:64].strip("-")
     return s or uuid.uuid4().hex[:8]
 
 
@@ -45,7 +57,10 @@ def list_personas():
 
 
 def get_persona(pid):
-    f = PERSONAS_DIR / f"{pid}.json"
+    try:
+        f = PERSONAS_DIR / f"{safe_id(pid)}.json"
+    except BadId:
+        f = PERSONAS_DIR / ".missing"
     if not f.exists():
         ps = list_personas()
         return ps[0] if ps else None
@@ -55,19 +70,20 @@ def get_persona(pid):
 
 
 def save_persona(p: dict):
-    pid = p.get("id") or _slug(p.get("name_en") or p.get("name"))
+    pid = safe_id(p.get("id") or _slug(p.get("name_en") or p.get("name")))
     p["id"] = pid
     (PERSONAS_DIR / f"{pid}.json").write_text(json.dumps(p, ensure_ascii=False, indent=2), encoding="utf-8")
     return p
 
 
 def delete_persona(pid):
-    f = PERSONAS_DIR / f"{pid}.json"
+    f = PERSONAS_DIR / f"{safe_id(pid)}.json"
     if f.exists():
         f.unlink()
 
 
 def reset_persona(pid):
+    pid = safe_id(pid)
     src = PRESETS / "personas" / f"{pid}.json"
     if src.exists():
         shutil.copy(src, PERSONAS_DIR / f"{pid}.json")
@@ -92,7 +108,10 @@ def list_cloned():
 
 
 def get_cloned(vid):
-    d = VOICES_DIR / vid
+    try:
+        d = VOICES_DIR / safe_id(vid)
+    except BadId:
+        return None
     m = d / "meta.json"
     if not m.exists():
         return None
@@ -114,7 +133,7 @@ def add_cloned(name, lang, gender, wav_bytes, transcript=""):
 
 
 def update_cloned(vid, **kw):
-    d = VOICES_DIR / vid
+    d = VOICES_DIR / safe_id(vid)
     m = d / "meta.json"
     v = json.loads(m.read_text(encoding="utf-8"))
     v.update({k: val for k, val in kw.items() if val is not None})
@@ -123,7 +142,7 @@ def update_cloned(vid, **kw):
 
 
 def delete_cloned(vid):
-    d = VOICES_DIR / vid
+    d = VOICES_DIR / safe_id(vid)
     if d.exists() and d.parent == VOICES_DIR:
         shutil.rmtree(d)
 
@@ -155,7 +174,10 @@ def list_scenes():
 
 
 def get_scene(sid):
-    f = SCENES_DIR / f"{sid}.json"
+    try:
+        f = SCENES_DIR / f"{safe_id(sid)}.json"
+    except BadId:
+        return None
     if not f.exists():
         return None
     s = json.loads(f.read_text(encoding="utf-8"))
@@ -164,13 +186,13 @@ def get_scene(sid):
 
 
 def save_scene(s: dict):
-    sid = s.get("id") or _slug(s.get("name_en") or s.get("name"))
+    sid = safe_id(s.get("id") or _slug(s.get("name_en") or s.get("name")))
     s["id"] = sid
     (SCENES_DIR / f"{sid}.json").write_text(json.dumps(s, ensure_ascii=False, indent=2), encoding="utf-8")
     return s
 
 
 def delete_scene(sid):
-    f = SCENES_DIR / f"{sid}.json"
+    f = SCENES_DIR / f"{safe_id(sid)}.json"
     if f.exists():
         f.unlink()

@@ -100,22 +100,29 @@ async def login_page():
     return FileResponse(WEB / "login.html")
 
 
-_fails: dict = {}
+LOGIN_FAIL_DELAY = 1.5
+TOO_MANY = {"error": "too many attempts, try again in 15 minutes"}
+
+
+@app.exception_handler(store.BadId)
+async def bad_id(request: Request, exc: store.BadId):
+    return JSONResponse({"error": "bad id"}, 400)
 
 
 @app.post("/api/login")
 async def do_login(body: dict, request: Request):
-    import time as _t
-    ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "?")).split(",")[0].strip()
-    n, since = _fails.get(ip, (0, _t.time()))
-    if n >= 8 and _t.time() - since < 900:
-        return JSONResponse({"error": "too many attempts, try again in 15 minutes"}, 429)
-    role = remote.login(body.get("pin", ""))
+    # no await between the checks and guard.fail(): concurrent requests cannot slip past the limit
+    ip = remote.guard.client_ip({k.lower(): v for k, v in request.headers.items()},
+                                request.client.host if request.client else "?")
+    if remote.guard.blocked(ip):
+        return JSONResponse(TOO_MANY, 429)
+    role = remote.login(str(body.get("pin", "")), allow_guest=not remote.guard.guest_locked())
     if not role:
-        _fails[ip] = (n + 1 if _t.time() - since < 900 else 1, since if _t.time() - since < 900 else _t.time())
-        await asyncio.sleep(1.5)   # slow down guessing
-        return JSONResponse({"error": "wrong code"}, 401)
-    _fails.pop(ip, None)
+        remote.guard.fail(ip)
+        locked = remote.guard.guest_locked()
+        await asyncio.sleep(LOGIN_FAIL_DELAY)   # slow down guessing
+        return JSONResponse(TOO_MANY, 429) if locked else JSONResponse({"error": "wrong code"}, 401)
+    remote.guard.ok(ip)
     r = JSONResponse({"role": role})
     r.set_cookie(remote.COOKIE, remote.cookie_for(role), max_age=90 * 86400, httponly=True, samesite="lax", secure=True)
     return r
