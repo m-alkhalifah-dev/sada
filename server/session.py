@@ -141,7 +141,7 @@ class Session:
         self.send_lock = asyncio.Lock()
         self.dev = False
         self.last_speaker = None
-        self.role = "admin"
+        self.role = "guest"      # fail closed: the websocket handler sets the real role before start()
         # turn-taking
         self.pending = None          # user audio waiting for end-of-turn decision
         self.hold_task = None
@@ -190,12 +190,12 @@ class Session:
                           "names": {p["id"]: (p.get("name") if p.get("lang") == "ar" else p.get("name_en") or p.get("name"))
                                     for p in ps}}
             self.persona = ps[0]
-            self.mem_key = "scene-" + sc["id"]
+            self.mem_key = memory.scoped("scene-" + sc["id"], self.role)
         else:
             self.persona = store.get_persona(pid)
             if not self.persona:
                 return await self.send(t="error", msg="no personas found")
-            self.mem_key = self.persona["id"]
+            self.mem_key = memory.scoped(self.persona["id"], self.role)
         use_mem = self.persona.get("memory", True)
         if fresh:
             memory.clear(self.mem_key, "turns")

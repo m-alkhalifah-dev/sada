@@ -18,6 +18,7 @@ ADMIN_ONLY = [
     ("PATCH", "/api/voices/"), ("DELETE", "/api/voices/"), ("DELETE", "/api/personas/"), ("DELETE", "/api/scenes/"),
     ("DELETE", "/api/memory/"), ("GET", "/api/sysstats"),
     ("GET", "/api/voices/"), ("GET", "/api/library"),
+    ("POST", "/api/personas"), ("PUT", "/api/personas/"), ("POST", "/api/scenes"), ("PUT", "/api/scenes/"),
 ]
 COOKIE = "sada_auth"
 

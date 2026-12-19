@@ -213,11 +213,11 @@ function editScene(sc) {
     field(t("scenario"), h("textarea", { oninput: (e) => (S2.scenario = e.target.value) }, S2.scenario || "")),
     field(`${t("banter")}`, sel([[0, "0"], [1, "1"], [2, "2"], [3, "3"]].map(([a, b]) => [String(a), b]), String(S2.banter ?? 1), (v) => (S2.banter = +v))),
     h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" },
-      h("button", { class: "btn accent", onclick: async () => {
+      h("button", { class: "btn accent admin", onclick: async () => {
         if (S2.members.length < 2) return toast("2+", true);
         const r = S2.id ? await api(`/api/scenes/${S2.id}`, { method: "PUT", json: S2 }) : await api("/api/scenes", { json: S2 });
         S2.id = r.id; toast(t("saved") + " ✓"); } }, t("save")),
-      h("button", { class: "btn accent2", onclick: async () => { const r = S2.id ? await api(`/api/scenes/${S2.id}`, { method: "PUT", json: S2 }) : await api("/api/scenes", { json: S2 }); startScene(r.id); } }, "▶ " + t("talk")),
+      h("button", { class: "btn accent2", onclick: async () => { if (S.role !== "admin" && S2.id) return startScene(S2.id); const r = S2.id ? await api(`/api/scenes/${S2.id}`, { method: "PUT", json: S2 }) : await api("/api/scenes", { json: S2 }); startScene(r.id); } }, "▶ " + t("talk")),
       S2.id ? h("button", { class: "btn", onclick: async () => { await api(`/api/memory/scene-${S2.id}`, { method: "DELETE" }); toast("🧠 ✓"); } }, t("clearmem")) : null,
       S2.id ? h("button", { class: "btn danger", onclick: async () => { if (confirm(t("confirm_del"))) { await api(`/api/scenes/${S2.id}`, { method: "DELETE" }); renderCards(); } } }, t("delete")) : null,
       h("button", { class: "btn", onclick: () => renderCards() }, t("back")))));

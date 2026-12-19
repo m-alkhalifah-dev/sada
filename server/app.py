@@ -370,31 +370,46 @@ async def pack_log(pid: str):
 
 
 # ------------------------------------------------------------------ memory / scenes / dev stats / phone
+MEM_SUMMARY_MAX = 4000
+MEM_FACTS_MAX = 60
+
+
 @app.get("/api/memory/{key}")
-async def mem_get(key: str):
-    return memory.load(key)
+async def mem_get(key: str, request: Request):
+    return memory.load(memory.scoped(key, request.state.role))
 
 
 @app.put("/api/memory/{key}")
-async def mem_put(key: str, body: dict):
-    m = memory.load(key)
-    for k in ("summary", "facts"):
-        if k in body:
-            m[k] = body[k]
-    memory.save(key, m)
+async def mem_put(key: str, body: dict, request: Request):
+    k = memory.scoped(key, request.state.role)
+    bad = JSONResponse({"error": "bad memory"}, 400)
+    if "summary" in body and not (isinstance(body["summary"], str) and len(body["summary"]) <= MEM_SUMMARY_MAX):
+        return bad
+    if "facts" in body:
+        fs = body["facts"]
+        if not isinstance(fs, list) or len(fs) > MEM_FACTS_MAX or not all(
+                isinstance(f, str) and len(f.strip()) <= memory.FACT_MAX for f in fs):
+            return bad
+    m = memory.load(k)
+    if "summary" in body:
+        m["summary"] = body["summary"]
+    if "facts" in body:
+        m["facts"] = [f.strip() for f in body["facts"] if f.strip()]
+    memory.save(k, m)
     return m
 
 
 @app.delete("/api/memory/{key}")
-async def mem_del(key: str, what: str = "all"):
-    return memory.clear(key, what)
+async def mem_del(key: str, request: Request, what: str = "all"):
+    return memory.clear(memory.scoped(key, request.state.role), what)
 
 
 @app.post("/api/memory/{key}/summarize")
-async def mem_sum(key: str):
+async def mem_sum(key: str, request: Request):
+    k = memory.scoped(key, request.state.role)
     p = provider(load_settings(), "lfm3-local")
-    await memory.maybe_summarize(key, lambda m, sc: brains.chat_json(p, m, sc), force=True)
-    return memory.load(key)
+    await memory.maybe_summarize(k, lambda m, sc: brains.chat_json(p, m, sc), force=True)
+    return memory.load(k)
 
 
 @app.get("/api/scenes")

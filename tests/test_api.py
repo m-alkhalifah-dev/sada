@@ -48,9 +48,9 @@ def test_guest_cookie_revoked(guest, owner):
 
 def test_traversal_personas_scenes(guest, owner):
     before = config.SETTINGS_FILE.read_text(encoding="utf-8")
-    r = guest.put(f"/api/personas/{BAD}", json={"name": "x"})
+    r = owner.put(f"/api/personas/{BAD}", json={"name": "x"})
     assert r.status_code == 400 and r.json() == {"error": "bad id"}
-    r = guest.put("/api/scenes/..%5Csettings", json={"name": "x"})
+    r = owner.put("/api/scenes/..%5Csettings", json={"name": "x"})
     assert r.status_code == 400 and r.json() == {"error": "bad id"}
     r = owner.delete("/api/personas/..%5Cx")
     assert r.status_code == 400 and r.json() == {"error": "bad id"}
@@ -70,8 +70,8 @@ def test_store_rejects_bad_ids():
     assert len(store._slug("a" * 200)) <= 64
 
 
-def test_persona_create(guest):
-    r = guest.post("/api/personas", json={"name_en": "Test Bot", "name": "x"})
+def test_persona_create(owner):
+    r = owner.post("/api/personas", json={"name_en": "Test Bot", "name": "x"})
     assert r.status_code == 200 and r.json()["id"] == "test-bot"
     assert (config.PERSONAS_DIR / "test-bot.json").exists()
 

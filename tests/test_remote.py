@@ -73,8 +73,8 @@ def test_guest_blocked_on_admin_only(method, path):
 
 
 @pytest.mark.parametrize("method,path", [
-    ("GET", "/api/voices"), ("GET", "/api/personas"), ("POST", "/api/personas"), ("GET", "/api/settings"),
-    ("GET", "/api/whoami"), ("PUT", "/api/personas/x"),
+    ("GET", "/api/voices"), ("GET", "/api/personas"), ("GET", "/api/scenes"), ("GET", "/api/settings"),
+    ("GET", "/api/whoami"),
 ])
 def test_guest_allowed_on_open_routes(method, path):
     assert remote.allowed("guest", method, path)
