@@ -7,6 +7,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 from config import IS_WIN, load_settings, save_settings
@@ -16,6 +17,8 @@ ADMIN_ONLY = [
     ("POST", "/api/shutdown"), ("*", "/api/remote"), ("POST", "/api/avatars"), ("POST", "/api/voices/clone"),
     ("PATCH", "/api/voices/"), ("DELETE", "/api/voices/"), ("DELETE", "/api/personas/"), ("DELETE", "/api/scenes/"),
     ("DELETE", "/api/memory/"), ("GET", "/api/sysstats"),
+    ("GET", "/api/voices/"), ("GET", "/api/library"),
+    ("POST", "/api/personas"), ("PUT", "/api/personas/"), ("POST", "/api/scenes"), ("PUT", "/api/scenes/"),
 ]
 COOKIE = "sada_auth"
 
@@ -76,18 +79,76 @@ def role_of(headers: dict, cookies: dict, client_host: str, query_key: str | Non
     c = cookies.get(COOKIE, "")
     for role in ("admin", "guest"):
         if c and hmac.compare_digest(c, _sign(role, r)):
-            return "guest" if role == "guest" and not r.get("guests", True) else role
+            if role == "guest" and not r.get("guests", True):
+                return None   # guests switched off: old guest cookies stop working
+            return role
     return None
 
 
-def login(pin: str):
+def login(pin: str, allow_guest: bool = True):
     r = cfg()
     pin = (pin or "").strip()
     if pin and hmac.compare_digest(pin, r["admin_key"]):
         return "admin"
-    if r.get("guests", True) and pin and hmac.compare_digest(pin, r["guest_pin"]):
+    if allow_guest and r.get("guests", True) and pin and hmac.compare_digest(pin, r["guest_pin"]):
         return "guest"
     return None
+
+
+class LoginGuard:
+    """Failed-login throttle. A 6-digit PIN has 10^6 values; 50 failures per 15 min caps an attacker at ~4,800
+    guesses/day. The admin key (~144 random bits) is not guessable, so it is never locked out globally."""
+    PER_IP_MAX = 8
+    GLOBAL_MAX = 50
+    WINDOW = 900
+    MAX_TRACKED = 10_000
+
+    def __init__(self, now=time.monotonic):
+        self.now = now
+        self.reset()
+
+    def reset(self):
+        self.ips: dict = {}      # ip -> [failures, window start]
+        self.glob = [0, 0.0]
+
+    @staticmethod
+    def client_ip(headers: dict, client_host: str) -> str:
+        """Only the proxy on this PC (Tailscale) is trusted; its entry is the RIGHTMOST one in X-Forwarded-For."""
+        xff = headers.get("x-forwarded-for")
+        if client_host in ("127.0.0.1", "::1", "localhost") and xff:
+            return xff.split(",")[-1].strip() or client_host
+        return client_host
+
+    def _live(self, e):
+        return e and self.now() - e[1] < self.WINDOW
+
+    def blocked(self, ip) -> bool:
+        e = self.ips.get(ip)
+        return bool(self._live(e) and e[0] >= self.PER_IP_MAX)
+
+    def guest_locked(self) -> bool:
+        return bool(self._live(self.glob) and self.glob[0] >= self.GLOBAL_MAX)
+
+    def fail(self, ip):
+        t = self.now()
+        e = self.ips.get(ip)
+        if not self._live(e):
+            e = self.ips[ip] = [0, t]
+        e[0] += 1
+        if not self._live(self.glob):
+            self.glob = [0, t]
+        self.glob[0] += 1
+        if len(self.ips) > self.MAX_TRACKED:
+            for k in [k for k, v in self.ips.items() if not self._live(v)]:
+                del self.ips[k]
+            while len(self.ips) > self.MAX_TRACKED:
+                del self.ips[min(self.ips, key=lambda k: self.ips[k][1])]
+
+    def ok(self, ip):
+        self.ips.pop(ip, None)
+
+
+guard = LoginGuard()
 
 
 def allowed(role, method, path):
